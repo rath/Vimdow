@@ -43,6 +43,11 @@ struct UndoHistory: Sendable {
         use(id)
     }
 
+    mutating func remove(_ id: UUID) {
+        stacks.removeValue(forKey: id)
+        recent.removeAll { $0 == id }
+    }
+
     /// Passes up to `count` changes, leaving `current` to travel back to. Returns
     /// the frame to apply, which may glide only if every change passed may glide,
     /// or nil when there is nothing to restore.

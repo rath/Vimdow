@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CommandPresenting {
         settingsStore.onDimIntensityChange = { [weak self] in self?.dimming.intensity = $0 }
         coordinator.onMarkedWindowFocus = { [weak self] id in self?.service.showTmuxPanes(in: id) }
         settingsStore.onDisplayBehaviorChange = { [weak self] in self?.coordinator.resetDisplayHistory() }
+        service.onWindowClosed = { [weak self] id in self?.coordinator.windowClosed(id) }
         service.onGlideFailure = { [weak self] id, error in self?.coordinator.glideFailed(in: id, error: error) }
         search.onFinish = { [weak self] query in self?.coordinator.finishSearch(query) }
         launcher.onFinish = { [weak self] in self?.coordinator.finishLauncher() }
@@ -61,6 +62,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CommandPresenting {
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
         openSettings(nil)
         return false
+    }
+
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        coordinator.resetDisplayHistory()
     }
 
     func applicationWillTerminate(_ notification: Notification) {

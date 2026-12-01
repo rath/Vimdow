@@ -213,6 +213,40 @@ import Testing
     #expect(windows.frames.count == count)
 }
 
+@Test @MainActor func reconnectedLayoutDiscardsFramesEvenWithNoCommandsWhileDisconnected() {
+    let windows = FakeWindows()
+    windows.screens.append(CGRect(x: 1920, y: 0, width: 1440, height: 900))
+    let controller = CommandCoordinator(windows: windows, presentation: FakePresentation())
+    controller.handle(.enter)
+    controller.handle(.nextScreen)
+    let secondary = windows.screens.removeLast()
+    controller.resetDisplayHistory()
+    windows.screens.append(secondary)
+    controller.resetDisplayHistory()
+    controller.handle(.nextScreen)
+    #expect(windows.frames.last == windows.screens[0])
+}
+
+@Test @MainActor func closedWindowLosesItsHistoriesWhileOtherWindowsKeepTheirs() {
+    let windows = FakeWindows()
+    windows.screens.append(CGRect(x: 1920, y: 0, width: 1440, height: 900))
+    let controller = CommandCoordinator(windows: windows, presentation: FakePresentation())
+    let closed = windows.list[0], surviving = windows.list[1]
+    controller.handle(.enter)
+    controller.handle(.nextScreen)
+    windows.list.swapAt(0, 1)
+    controller.handle(.nextScreen)
+    controller.windowClosed(closed.id)
+    controller.handle(.nextScreen)
+    #expect(windows.frames.last == surviving.frame)
+    windows.list.swapAt(0, 1) // Reuse the closed identity to detect stale undo and display entries.
+    let writes = windows.frames.count
+    controller.handle(.undo)
+    #expect(windows.frames.count == writes)
+    controller.handle(.nextScreen)
+    #expect(windows.frames.last == windows.screens[0])
+}
+
 @Test @MainActor func failedDisplayMoveDoesNotSaveAnUnvisitedFrame() {
     let windows = FakeWindows()
     windows.screens.append(CGRect(x: 1920, y: 0, width: 1440, height: 900))

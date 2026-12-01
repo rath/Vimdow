@@ -13,6 +13,8 @@ final class WindowService: WindowControlling {
 
     private var handles: [UUID: Handle] = [:]
     private var retainedWindows: Set<UUID> = []
+    private var destructionObservers: [pid_t: AXObserver] = [:]
+    var onWindowClosed: ((UUID) -> Void)?
     private let tmuxPanes = TmuxPaneDisplay()
     var showsTmuxPaneNumbers: Bool {
         get { tmuxPanes.isEnabled }
@@ -26,6 +28,11 @@ final class WindowService: WindowControlling {
     var onGlideFailure: ((UUID, any Error) -> Void)? {
         get { animator.onFailure }
         set { animator.onFailure = newValue }
+    }
+
+    init() {
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(applicationTerminated(_:)),
+            name: NSWorkspace.didTerminateApplicationNotification, object: nil)
     }
 
     func windows() throws -> [WindowInfo] {
@@ -70,7 +77,7 @@ final class WindowService: WindowControlling {
         // through minimization, hiding and Space changes so history still belongs to it.
         for id in handles.keys where !live.contains(id) && !retainedWindows.contains(id) {
             do {
-                if try !isWindowAlive(id) { handles[id] = nil }
+                _ = try isWindowAlive(id)
             } catch WindowFailure.permissionDenied {
                 throw WindowFailure.permissionDenied
             } catch {
@@ -116,13 +123,17 @@ final class WindowService: WindowControlling {
 
     func isWindowAlive(_ id: UUID) throws -> Bool {
         try requirePermission()
-        guard let handle = handles[id],
-              let running = NSRunningApplication(processIdentifier: handle.pid), !running.isTerminated else {
+        guard let handle = handles[id] else { return false }
+        guard let running = NSRunningApplication(processIdentifier: handle.pid), !running.isTerminated else {
+            forget(id)
             return false
         }
         var value: CFTypeRef?
         let result = AXUIElementCopyAttributeValue(handle.window, kAXRoleAttribute as CFString, &value)
-        if result == .invalidUIElement { return false }
+        if result == .invalidUIElement {
+            forget(id)
+            return false
+        }
         try check(result)
         return true
     }
@@ -279,7 +290,47 @@ final class WindowService: WindowControlling {
         }
         let id = UUID()
         handles[id] = handle
+        observeDestruction(of: handle)
         return id
+    }
+
+    private func observeDestruction(of handle: Handle) {
+        if destructionObservers[handle.pid] == nil {
+            var observer: AXObserver?
+            let status = AXObserverCreate(handle.pid, { _, element, _, context in
+                guard let context else { return }
+                let service = Unmanaged<WindowService>.fromOpaque(context).takeUnretainedValue()
+                MainActor.assumeIsolated {
+                    if let id = service.handles.first(where: { CFEqual($0.value.window, element) })?.key {
+                        service.forget(id)
+                    }
+                }
+            }, &observer)
+            guard status == .success, let observer else { return }
+            CFRunLoopAddSource(CFRunLoopGetMain(), AXObserverGetRunLoopSource(observer), .commonModes)
+            destructionObservers[handle.pid] = observer
+        }
+        if let observer = destructionObservers[handle.pid] {
+            // Apps without destruction notifications are checked during subsequent window scans.
+            AXObserverAddNotification(observer, handle.window, kAXUIElementDestroyedNotification as CFString,
+                                      Unmanaged.passUnretained(self).toOpaque())
+        }
+    }
+
+    @objc private func applicationTerminated(_ notification: Notification) {
+        guard let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+        for (id, handle) in handles where handle.pid == app.processIdentifier { forget(id) }
+    }
+
+    private func forget(_ id: UUID) {
+        guard let handle = handles.removeValue(forKey: id) else { return }
+        animator.cancel(id)
+        retainedWindows.remove(id)
+        if !handles.values.contains(where: { $0.pid == handle.pid }) {
+            // Releasing the observer removes its source from the run loop.
+            destructionObservers.removeValue(forKey: handle.pid)
+        }
+        onWindowClosed?(id)
     }
 
     private func handle(for id: UUID) throws -> Handle {

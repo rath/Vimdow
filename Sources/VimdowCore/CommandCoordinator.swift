@@ -220,6 +220,18 @@ public final class CommandCoordinator {
         screenHistory.removeAll()
     }
 
+    /// The window service confirmed destruction or termination of the owning application.
+    public func windowClosed(_ id: UUID) {
+        screenHistory.removeValue(forKey: id)
+        undoHistory.remove(id)
+        if openRun?.window == id { openRun = nil }
+        if previousWindow == id { previousWindow = nil }
+        if markedWindows.contains(id) {
+            markedWindows.removeAll { $0 == id }
+            windows.retainWindows(Set(markedWindows))
+        }
+    }
+
     /// Closes the launcher. Whatever was chosen is opened by the presentation afterwards.
     public func finishLauncher() {
         guard mode == .launcher else { return }
