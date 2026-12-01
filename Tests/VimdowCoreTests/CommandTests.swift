@@ -466,6 +466,79 @@ import Testing
     #expect(windows.list[0].frame == dragged)
 }
 
+@Test @MainActor func constrainedNoOpPreservesUndoAndRedo() {
+    let windows = FakeWindows()
+    let controller = CommandCoordinator(windows: windows, presentation: FakePresentation())
+    let original = windows.list[0].frame
+    windows.constrain = { requested in
+        CGRect(origin: requested.origin, size: CGSize(width: max(original.width, requested.width), height: requested.height))
+    }
+    controller.handle(.enter)
+    controller.handle(.move(.right))
+    controller.handle(.resize(.left, .topLeft))
+    controller.handle(.undo)
+    #expect(windows.list[0].frame == original)
+    controller.handle(.resize(.left, .topLeft))
+    controller.handle(.redo)
+    #expect(windows.list[0].frame == original.offsetBy(dx: 20, dy: 0))
+}
+
+@Test @MainActor func failedDeferredUndoRemainsRetryableAndRepeatedStepsUndoTogether() throws {
+    let windows = FakeWindows()
+    windows.defersAnimation = true
+    let ui = FakePresentation()
+    let controller = CommandCoordinator(windows: windows, presentation: ui)
+    let window = windows.list[0]
+    controller.handle(.enter)
+    controller.handle(.move(.right))
+    controller.handle(.move(.right))
+    controller.handle(.undo) // Lands the held run, then starts its undo.
+    #expect(windows.list[0].frame == window.frame.offsetBy(dx: 40, dy: 0))
+    windows.frameFailure = .accessibility(-25204)
+    controller.handle(.quickSwitch) // Force the failing glide to finish.
+    #expect(ui.errors.last as? WindowFailure == windows.frameFailure)
+    windows.frameFailure = nil
+    controller.handle(.undo)
+    _ = try windows.finishFrameChange(of: window.id)
+    #expect(windows.list[0].frame == window.frame)
+    controller.handle(.redo)
+    _ = try windows.finishFrameChange(of: window.id)
+    #expect(windows.list[0].frame == window.frame.offsetBy(dx: 40, dy: 0))
+}
+
+@Test @MainActor func deferredUndoKeepsAnotherWindowsInterleavedChange() throws {
+    let windows = FakeWindows()
+    let controller = CommandCoordinator(windows: windows, presentation: FakePresentation())
+    let first = windows.list[0], second = windows.list[1]
+    controller.handle(.enter)
+    controller.handle(.move(.right))
+    windows.defersAnimation = true
+    controller.handle(.undo)
+    windows.list.swapAt(0, 1)
+    controller.handle(.move(.down))
+    _ = try windows.finishFrameChange(of: second.id)
+    _ = try windows.finishFrameChange(of: first.id)
+    controller.handle(.undo)
+    _ = try windows.finishFrameChange(of: second.id)
+    #expect(windows.list[0].frame == second.frame)
+}
+
+@Test @MainActor func interruptedMoveWithAnObservablePartialWriteCanBeUndone() throws {
+    let windows = FakeWindows()
+    let controller = CommandCoordinator(windows: windows, presentation: FakePresentation())
+    let original = windows.list[0]
+    windows.defersAnimation = true
+    controller.handle(.enter)
+    controller.handle(.move(.right))
+    windows.list[0] = WindowInfo(id: original.id, name: original.name, frame: original.frame.offsetBy(dx: 7, dy: 0))
+    windows.frameFailure = .accessibility(-25204)
+    controller.handle(.quickSwitch)
+    windows.frameFailure = nil
+    controller.handle(.undo)
+    _ = try windows.finishFrameChange(of: original.id)
+    #expect(windows.list[0].frame == original.frame)
+}
+
 @Test @MainActor func stepsThatChangeNothingAreNotUndone() {
     let windows = FakeWindows()
     let window = windows.list[0]
@@ -800,14 +873,24 @@ private final class FakeWindows: WindowControlling {
     var screens = [CGRect(x: 0, y: 0, width: 1920, height: 1080)]
     var visibleScreens = [CGRect(x: 0, y: 25, width: 1920, height: 1000)]
     var frameFailure: WindowFailure?
+    var constrain: ((CGRect) -> CGRect)?
+    var defersAnimation = false
+    private var pending: [UUID: (frame: CGRect, completion: @MainActor (FrameChange) -> Void)] = [:]
 
     func check() throws { if let failure { throw failure } }
-    func windows() throws -> [WindowInfo] { try check(); return list }
+    func windows() throws -> [WindowInfo] {
+        try check()
+        for id in Array(pending.keys) { _ = try finishFrameChange(of: id) }
+        return list
+    }
     func retainWindows(_ ids: Set<UUID>) {}
     func isWindowAlive(_ id: UUID) throws -> Bool { try check(); return list.contains { $0.id == id } }
     func focusedWindow() throws -> WindowInfo {
         try check()
         guard let window = list.first else { throw WindowFailure.noFocusedWindow }
+        if let glide = pending[window.id] {
+            return WindowInfo(id: window.id, name: window.name, frame: glide.frame, isFocused: window.isFocused)
+        }
         return window
     }
     func focus(_ id: UUID, movePointer: Bool) throws {
@@ -816,15 +899,35 @@ private final class FakeWindows: WindowControlling {
         focused.append(id)
         if movePointer { pointerMoves += 1 }
     }
-    func setFrame(_ frame: CGRect, of id: UUID, animated: Bool) throws {
+    func setFrame(_ frame: CGRect, of id: UUID, animated: Bool, anchor: ResizeAnchor?,
+                  completion: @escaping @MainActor (FrameChange) -> Void) throws {
         try check()
         if let frameFailure { throw frameFailure }
         frames.append(frame)
         animations.append(animated)
+        if defersAnimation && animated {
+            pending[id] = (frame, completion)
+        } else {
+            completion(.applied(apply(frame, to: id)))
+        }
+    }
+    func finishFrameChange(of id: UUID) throws -> CGRect? {
+        guard let glide = pending.removeValue(forKey: id) else { return nil }
+        if let frameFailure {
+            if let observed = list.first(where: { $0.id == id }) { glide.completion(.interrupted(observed.frame)) }
+            throw frameFailure
+        }
+        let actual = apply(glide.frame, to: id)
+        glide.completion(.applied(actual))
+        return actual
+    }
+    private func apply(_ requested: CGRect, to id: UUID) -> CGRect {
+        let frame = constrain?(requested) ?? requested
         if let index = list.firstIndex(where: { $0.id == id }) {
             let window = list[index]
             list[index] = WindowInfo(id: id, name: window.name, frame: frame, isFocused: window.isFocused)
         }
+        return frame
     }
     func screenFrames() -> [CGRect] { screens }
     func visibleScreenFrames() -> [CGRect] { visibleScreens }

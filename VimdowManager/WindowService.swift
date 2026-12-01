@@ -18,12 +18,12 @@ final class WindowService: WindowControlling {
         get { tmuxPanes.isEnabled }
         set { tmuxPanes.isEnabled = newValue }
     }
-    private lazy var animator = WindowAnimator { [unowned self] id, frame, previous, isFinal in
-        try self.applyGlide(frame, previous: previous, isFinal: isFinal, of: id)
+    private lazy var animator = WindowAnimator { [unowned self] id, frame, previous, isFinal, anchor in
+        try self.applyGlide(frame, previous: previous, isFinal: isFinal, anchor: anchor, of: id)
     }
 
     /// Reports failures of glides that continue after `setFrame` returns.
-    var onGlideFailure: ((any Error) -> Void)? {
+    var onGlideFailure: ((UUID, any Error) -> Void)? {
         get { animator.onFailure }
         set { animator.onFailure = newValue }
     }
@@ -31,7 +31,7 @@ final class WindowService: WindowControlling {
     func windows() throws -> [WindowInfo] {
         try requirePermission()
         // Listing matches AX frames against on-screen bounds, so glides land first.
-        animator.finishAll()
+        if let (_, error) = animator.finishAll().first { throw error }
         guard let raw = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
             as? [[String: Any]] else { return [] }
         var visible: [pid_t: [CGRect]] = [:]
@@ -149,35 +149,50 @@ final class WindowService: WindowControlling {
         }
     }
 
-    func setFrame(_ desired: CGRect, of id: UUID, animated: Bool) throws {
+    func finishFrameChange(of id: UUID) throws -> CGRect? { try animator.finish(id) }
+
+    func setFrame(_ desired: CGRect, of id: UUID, animated: Bool, anchor: ResizeAnchor?,
+                  completion: @escaping @MainActor (FrameChange) -> Void) throws {
         try requirePermission()
         let handle = try handle(for: id)
         let element = handle.window
         guard desired.minX.isFinite, desired.minY.isFinite, desired.width.isFinite, desired.height.isFinite,
               desired.width > 0, desired.height > 0 else { throw WindowFailure.unsupportedOperation }
+        func settled(_ result: Result<CGRect, any Error>) {
+            switch result {
+            case .success(let frame): completion(.applied(frame))
+            case .failure:
+                if let actual = try? frame(of: element) { completion(.interrupted(actual)) }
+            }
+        }
         guard animated else {
             animator.cancel(id)
-            try withoutEnhancedUserInterface(of: handle.app) { try place(element, at: desired) }
+            let result = Result {
+                try withoutEnhancedUserInterface(of: handle.app) { try place(element, at: desired, anchor: anchor) }
+            }
+            settled(result)
+            _ = try result.get()
             return
         }
         let current = try animator.presentedFrame(of: id) ?? frame(of: element)
         if current.size != desired.size { try requireSettable(element, kAXSizeAttribute) }
         if current.origin != desired.origin { try requireSettable(element, kAXPositionAttribute) }
-        try animator.glide(id, from: current, to: desired)
+        try animator.glide(id, from: current, to: desired, anchor: anchor, completion: settled)
     }
 
     /// Applies one glide frame. Intermediate frames set only what changed, back to
     /// back, so that edges meant to stay put barely shift between the two calls.
-    private func applyGlide(_ frame: CGRect, previous: CGRect, isFinal: Bool, of id: UUID) throws {
+    private func applyGlide(_ frame: CGRect, previous: CGRect, isFinal: Bool,
+                            anchor: ResizeAnchor?, of id: UUID) throws -> CGRect {
         guard let handle = handles[id] else { throw WindowFailure.unavailableWindow }
         let element = handle.window
-        try withoutEnhancedUserInterface(of: handle.app) {
-            if isFinal {
-                try place(element, at: frame)
-                return
+        return try withoutEnhancedUserInterface(of: handle.app) {
+            if isFinal || anchor != nil {
+                return try place(element, at: frame, anchor: anchor)
             }
             if frame.origin != previous.origin { try setPosition(frame.origin, of: element) }
             if frame.size != previous.size { try setSize(frame.size, of: element) }
+            return frame
         }
     }
 
@@ -186,7 +201,7 @@ final class WindowService: WindowControlling {
     /// Accessibility: one step takes about 80 ms to land, and steps repeated
     /// faster than that stall the window until they stop. Keeping it off only
     /// for the change itself leaves those apps unaffected.
-    private func withoutEnhancedUserInterface(of app: AXUIElement, _ change: () throws -> Void) throws {
+    private func withoutEnhancedUserInterface<T>(of app: AXUIElement, _ change: () throws -> T) throws -> T {
         let attribute = "AXEnhancedUserInterface" as CFString
         var value: CFTypeRef?
         guard AXUIElementCopyAttributeValue(app, attribute, &value) == .success, value as? Bool == true else {
@@ -197,30 +212,35 @@ final class WindowService: WindowControlling {
         // when the change fails.
         AXUIElementSetAttributeValue(app, attribute, kCFBooleanFalse)
         defer { AXUIElementSetAttributeValue(app, attribute, kCFBooleanTrue) }
-        try change()
+        return try change()
     }
 
-    private func place(_ element: AXUIElement, at desired: CGRect) throws {
-        let current = try frame(of: element)
+    private func place(_ element: AXUIElement, at desired: CGRect, anchor: ResizeAnchor?) throws -> CGRect {
+        var current = try frame(of: element)
         if current.size != desired.size { try requireSettable(element, kAXSizeAttribute) }
         if current.origin != desired.origin { try requireSettable(element, kAXPositionAttribute) }
         // Move before resizing: apps can constrain size to the current display.
         // Resizing on the smaller source display can otherwise prevent a window
         // from filling the larger destination display.
-        if current.origin != desired.origin {
+        let growing = desired.width > current.width || desired.height > current.height
+        if current.origin != desired.origin, anchor == nil || growing {
             try setPosition(desired.origin, of: element)
+            current = try frame(of: element)
         }
-        let moved = try frame(of: element)
-        if moved.size != desired.size {
-            try requireSettable(element, kAXSizeAttribute)
+        if current.size != desired.size {
             try setSize(desired.size, of: element)
+            current = try frame(of: element)
         }
-        // Moving or resizing may adjust the origin to keep the old frame on
-        // screen. Reapply the requested origin after the final size is in place.
-        if try frame(of: element).origin != desired.origin {
+        // AX can accept a size request while the app enforces a minimum or size increment.
+        let origin = anchor == .bottomRight
+            ? CGPoint(x: desired.maxX - current.width, y: desired.maxY - current.height)
+            : desired.origin
+        if current.origin != origin {
             try requireSettable(element, kAXPositionAttribute)
-            try setPosition(desired.origin, of: element)
+            try setPosition(origin, of: element)
+            current = try frame(of: element)
         }
+        return current
     }
 
     private func setPosition(_ origin: CGPoint, of element: AXUIElement) throws {

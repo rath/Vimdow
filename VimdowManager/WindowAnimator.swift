@@ -6,57 +6,82 @@ import VimdowCore
 final class WindowAnimator: NSObject {
     /// Applies one frame to a window. `previous` is the frame applied before it,
     /// and `isFinal` marks the destination, which must be applied in full.
-    typealias Apply = @MainActor (_ id: UUID, _ frame: CGRect, _ previous: CGRect, _ isFinal: Bool) throws -> Void
+    typealias Apply = @MainActor (_ id: UUID, _ frame: CGRect, _ previous: CGRect,
+                                  _ isFinal: Bool, _ anchor: ResizeAnchor?) throws -> CGRect
+
+    private struct Glide {
+        var motion: FrameMotion
+        var anchor: ResizeAnchor?
+        var completion: @MainActor (Result<CGRect, any Error>) -> Void
+    }
 
     /// Reports a failure after a glide has stopped; the window stays where it was.
-    var onFailure: ((any Error) -> Void)?
+    var onFailure: ((UUID, any Error) -> Void)?
     private let apply: Apply
-    private var motions: [UUID: FrameMotion] = [:]
+    private var glides: [UUID: Glide] = [:]
     private var link: CADisplayLink?
     private var lastTimestamp: CFTimeInterval = 0
 
     init(apply: @escaping Apply) {
         self.apply = apply
         super.init()
-        NotificationCenter.default.addObserver(self, selector: #selector(finishAll),
+        NotificationCenter.default.addObserver(self, selector: #selector(screensChanged),
                                                name: NSApplication.didChangeScreenParametersNotification, object: nil)
     }
 
     /// Where a gliding window is heading; nil when it is at rest.
-    func destination(of id: UUID) -> CGRect? { motions[id]?.target }
+    func destination(of id: UUID) -> CGRect? { glides[id]?.motion.target }
 
     /// The frame most recently applied to a gliding window.
-    func presentedFrame(of id: UUID) -> CGRect? { motions[id]?.frame }
+    func presentedFrame(of id: UUID) -> CGRect? { glides[id]?.motion.frame }
 
-    func glide(_ id: UUID, from frame: CGRect, to target: CGRect) throws {
-        if var motion = motions[id] {
-            motion.retarget(target)
-            motions[id] = motion
+    func glide(_ id: UUID, from frame: CGRect, to target: CGRect, anchor: ResizeAnchor?,
+               completion: @escaping @MainActor (Result<CGRect, any Error>) -> Void) throws {
+        if var glide = glides[id] {
+            glide.motion.retarget(target)
+            glide.anchor = anchor
+            glide.completion = completion
+            glides[id] = glide
         } else if frame != target {
             // Held keys repeat about once per smoothing time, so their steps blend together.
             let smoothTime = min(max(NSEvent.keyRepeatInterval, 1.0 / 30), 0.1)
-            motions[id] = FrameMotion(from: frame, to: target, smoothTime: smoothTime)
+            glides[id] = Glide(motion: FrameMotion(from: frame, to: target, smoothTime: smoothTime),
+                               anchor: anchor, completion: completion)
+        } else {
+            completion(.success(frame))
+            return
         }
         // A link can stop firing, for example when its display goes to sleep.
-        guard motions[id] != nil, link == nil || CACurrentMediaTime() - lastTimestamp > 0.25 else { return }
-        if !startLink(near: frame) {
-            motions[id] = nil
-            try apply(id, target, frame, true)
-        }
+        guard link == nil || CACurrentMediaTime() - lastTimestamp > 0.25 else { return }
+        if !startLink(near: frame) { _ = try finish(id) }
     }
 
     func cancel(_ id: UUID) {
-        motions[id] = nil
-        if motions.isEmpty { stopLink() }
+        glides[id] = nil
+        if glides.isEmpty { stopLink() }
     }
 
-    /// Moves every gliding window straight to its destination.
-    @objc func finishAll() {
-        let pending = motions
-        motions.removeAll()
-        stopLink()
-        // A window that closed mid-glide has nothing left to finish.
-        for (id, motion) in pending { try? apply(id, motion.target, motion.frame, true) }
+    func finish(_ id: UUID) throws -> CGRect? {
+        guard let glide = glides.removeValue(forKey: id) else { return nil }
+        if glides.isEmpty { stopLink() }
+        let result = Result { try apply(id, glide.motion.target, glide.motion.frame, true, glide.anchor) }
+        glide.completion(result)
+        return try result.get()
+    }
+
+    /// Finish every window before reporting any errors; presentation may enter a modal run loop.
+    func finishAll() -> [(UUID, any Error)] {
+        var failures: [(UUID, any Error)] = []
+        for id in Array(glides.keys) {
+            do { _ = try finish(id) }
+            catch WindowFailure.unavailableWindow { continue }
+            catch { failures.append((id, error)) }
+        }
+        return failures
+    }
+
+    @objc private func screensChanged() {
+        for (id, error) in finishAll() { onFailure?(id, error) }
     }
 
     private func startLink(near frame: CGRect) -> Bool {
@@ -81,21 +106,24 @@ final class WindowAnimator: NSObject {
     @objc private func step(_ link: CADisplayLink) {
         let elapsed = link.targetTimestamp - lastTimestamp
         lastTimestamp = link.targetTimestamp
-        var failure: (any Error)?
-        for (id, var motion) in motions {
-            let previous = motion.frame
-            let frame = motion.advance(by: elapsed)
-            motions[id] = motion.isFinished ? nil : motion
-            guard frame != previous || motion.isFinished else { continue }
+        var failures: [(UUID, any Error)] = []
+        for (id, var glide) in glides {
+            let previous = glide.motion.frame
+            let frame = glide.motion.advance(by: elapsed)
+            let finished = glide.motion.isFinished
+            glides[id] = finished ? nil : glide
+            guard frame != previous || finished else { continue }
             do {
-                try apply(id, frame, previous, motion.isFinished)
+                let actual = try apply(id, frame, previous, finished, glide.anchor)
+                if finished { glide.completion(.success(actual)) }
             } catch {
-                motions[id] = nil
-                failure = failure ?? error
+                glides[id] = nil
+                glide.completion(.failure(error))
+                failures.append((id, error))
             }
         }
-        if motions.isEmpty { stopLink() }
+        if glides.isEmpty { stopLink() }
         // Report last: an alert runs a modal loop that can fire this link again.
-        if let failure { onFailure?(failure) }
+        for (id, error) in failures { onFailure?(id, error) }
     }
 }

@@ -45,7 +45,9 @@ private final class MarkWindows: WindowControlling {
         if let error = livenessFailures[id] { throw error }
         return live.contains(id)
     }
-    func setFrame(_ frame: CGRect, of id: UUID, animated: Bool) throws {}
+    func finishFrameChange(of id: UUID) throws -> CGRect? { nil }
+    func setFrame(_ frame: CGRect, of id: UUID, animated: Bool, anchor: ResizeAnchor?,
+                  completion: @escaping @MainActor (FrameChange) -> Void) throws { completion(.applied(frame)) }
     func screenFrames() -> [CGRect] { [] }
     func visibleScreenFrames() -> [CGRect] { [] }
 }

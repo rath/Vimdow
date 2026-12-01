@@ -16,8 +16,10 @@ in the relevant PR or issue. Check supported OS versions before a release.
 - [ ] **Movement and resize:** try `hjkl`, held keys, and `12j`. Configured steps
   apply; Option/Shift resize keeps the top-left/bottom-right corner fixed.
   Held Option/Shift resizes stop exactly at the menu bar, the Dock, and each
-  display edge, including on a secondary display, and pass them when the edge
-  setting is off. Taps glide one step, held keys move and resize smoothly, and
+  display edge. At an app's minimum width or height, further Shift–L or
+  Shift–J must keep the bottom-right corner in place with animation on and off.
+  Check the same edges on a secondary display and pass them with the edge
+  setting off. Taps glide one step, held keys move and resize smoothly, and
   counts glide the whole distance; every glide ends on the step with fixed
   edges unchanged. Q, focus cycling, and display moves right after a glide land
   on its final frame. With animation off, steps apply at once. Escape or period
@@ -26,6 +28,8 @@ in the relevant PR or issue. Check supported OS versions before a release.
   move, `u` steps back one change at a time and Control–R steps forward.
   Repeated taps of one key undo at once like a held key, and `3u` undoes three
   changes. Each window keeps its own history, and a new change clears redo.
+  Move a minimum-width window right, press Option–H, then undo once. The
+  move should be undone. Another Option–H should still allow redoing the move.
   Undo glides except across display moves. After dragging a window, undo
   restores the recorded frame and redo returns it to the dragged position.
   Move an unmarked window, minimize it, use Q and Escape in another app, then

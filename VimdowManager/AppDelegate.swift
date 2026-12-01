@@ -34,7 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CommandPresenting {
         settingsStore.onDimIntensityChange = { [weak self] in self?.dimming.intensity = $0 }
         coordinator.onMarkedWindowFocus = { [weak self] id in self?.service.showTmuxPanes(in: id) }
         settingsStore.onDisplayBehaviorChange = { [weak self] in self?.coordinator.resetDisplayHistory() }
-        service.onGlideFailure = { [weak self] error in self?.showFailure(error) }
+        service.onGlideFailure = { [weak self] id, error in self?.coordinator.glideFailed(in: id, error: error) }
         search.onFinish = { [weak self] query in self?.coordinator.finishSearch(query) }
         launcher.onFinish = { [weak self] in self?.coordinator.finishLauncher() }
         launcher.prewarm()

@@ -3,10 +3,19 @@ import Foundation
 @MainActor
 public final class CommandCoordinator {
     /// An uncounted move or resize whose repeats undo as one change.
-    private struct StepRun: Equatable {
+    private final class StepRun {
         let window: UUID
         let direction: Direction
         let anchor: ResizeAnchor?
+        let start: CGRect
+        var recorded = false
+
+        init(window: UUID, direction: Direction, anchor: ResizeAnchor?, start: CGRect) {
+            self.window = window
+            self.direction = direction
+            self.anchor = anchor
+            self.start = start
+        }
     }
 
     public private(set) var mode: Mode = .normal
@@ -172,6 +181,7 @@ public final class CommandCoordinator {
     }
 
     private func moveToNextScreen(_ window: WindowInfo) throws {
+        let frame = try windows.finishFrameChange(of: window.id) ?? window.frame
         let screens = windows.screenFrames()
         let behavior = preferences().displayBehavior
         if screens != screenLayout || behavior != lastDisplayBehavior {
@@ -180,16 +190,18 @@ public final class CommandCoordinator {
             screenHistory.removeAll()
         }
         guard screens.count > 1,
-              let current = WindowGeometry.screenIndex(for: window.frame, screens: screens) else { return }
+              let current = WindowGeometry.screenIndex(for: frame, screens: screens) else { return }
         let next = (current + 1) % screens.count
         let initial = behavior == .fillDisplay ? screens[next]
-            : WindowGeometry.transfer(window.frame, from: screens[current], to: screens[next])
+            : WindowGeometry.transfer(frame, from: screens[current], to: screens[next])
         let target = screenHistory[window.id]?[next] ?? initial
-        try windows.setFrame(target, of: window.id, animated: false)
-        // Only record departures after successful moves. Each window maintains
-        // independent geometry, including manual edits made on each display.
-        screenHistory[window.id, default: [:]][current] = window.frame
-        if target != window.frame { undoHistory.record(window.frame, canGlide: false, for: window.id) }
+        try windows.setFrame(target, of: window.id, animated: false, anchor: nil) { [weak self] change in
+            guard let self, change.frame != frame else { return }
+            if WindowGeometry.screenIndex(for: change.frame, screens: screens) == next {
+                screenHistory[window.id, default: [:]][current] = frame
+            }
+            undoHistory.record(frame, canGlide: false, for: window.id)
+        }
     }
 
     public func setSettingsActive(_ active: Bool) {
@@ -237,21 +249,38 @@ public final class CommandCoordinator {
         let count = prefix.take()
         leaveNumbers()
         let window = try windows.focusedWindow()
+        let from: CGRect
+        let run: StepRun
+        if !counted, let existing = openRun, existing.window == window.id,
+           existing.direction == direction, existing.anchor == anchor {
+            from = window.frame
+            run = existing
+        } else {
+            from = try windows.finishFrameChange(of: window.id) ?? window.frame
+            run = StepRun(window: window.id, direction: direction, anchor: anchor, start: from)
+            openRun = counted ? nil : run
+        }
         let settings = preferences()
         let step = anchor == nil ? settings.moveStep : settings.resizeStep
-        var target = WindowGeometry.apply(direction, to: window.frame, count: count, anchor: anchor, step: step)
-        if anchor != nil, settings.resizeStopsAtDisplayEdges, let display = usableDisplay(around: window.frame) {
-            target = WindowGeometry.limitGrowth(from: window.frame, to: target, within: display)
+        var target = WindowGeometry.apply(direction, to: from, count: count, anchor: anchor, step: step)
+        if anchor != nil, settings.resizeStopsAtDisplayEdges, let display = usableDisplay(around: from) {
+            target = WindowGeometry.limitGrowth(from: from, to: target, within: display)
         }
-        try windows.setFrame(target, of: window.id, animated: settings.animatesSteps)
-        // Repeating a step without a count, as a held key does, extends one
-        // undoable change. A count always makes a change of its own.
-        let run = counted ? nil : StepRun(window: window.id, direction: direction, anchor: anchor)
-        if let run, run == openRun { return }
-        openRun = nil
-        guard target != window.frame else { return }
-        undoHistory.record(window.frame, canGlide: true, for: window.id)
-        openRun = run
+        try windows.setFrame(target, of: window.id, animated: settings.animatesSteps, anchor: anchor) { [weak self] change in
+            guard let self, !run.recorded else { return }
+            if change.frame == run.start {
+                if openRun === run { openRun = nil }
+                return
+            }
+            undoHistory.record(run.start, canGlide: true, for: run.window)
+            run.recorded = true
+        }
+    }
+
+    public func glideFailed(in id: UUID, error: any Error) {
+        if openRun?.window == id { openRun = nil }
+        if error as? WindowFailure == .permissionDenied { transition(to: .normal) }
+        presentation.showFailure(error)
     }
 
     /// Finishes a two-key command, or drops both keys when they form none.
@@ -273,12 +302,12 @@ public final class CommandCoordinator {
         leaveNumbers()
         openRun = nil
         let window = try windows.focusedWindow()
-        guard let display = usableDisplay(around: window.frame) else { return }
-        let target = WindowGeometry.place(placement, frame: window.frame, within: display)
-        try windows.setFrame(target, of: window.id, animated: preferences().animatesSteps)
-        // Placing a window where it already is, like tiling a tiled window again, is not a change.
-        guard target != window.frame else { return }
-        undoHistory.record(window.frame, canGlide: true, for: window.id)
+        let from = try windows.finishFrameChange(of: window.id) ?? window.frame
+        guard let display = usableDisplay(around: from) else { return }
+        let target = WindowGeometry.place(placement, frame: from, within: display)
+        try windows.setFrame(target, of: window.id, animated: preferences().animatesSteps, anchor: nil) { [weak self] change in
+            if change.frame != from { self?.undoHistory.record(from, canGlide: true, for: window.id) }
+        }
     }
 
     /// The area outside the menu bar and Dock of the display holding most of `frame`.
@@ -293,10 +322,15 @@ public final class CommandCoordinator {
         let count = prefix.take()
         leaveNumbers()
         let window = try windows.focusedWindow()
+        let from = try windows.finishFrameChange(of: window.id) ?? window.frame
         var history = undoHistory
-        guard let target = history.travel(travel, count: count, for: window.id, from: window.frame) else { return }
-        try windows.setFrame(target.frame, of: window.id, animated: target.canGlide && preferences().animatesSteps)
-        undoHistory = history
+        guard let target = history.travel(travel, count: count, for: window.id, from: from) else { return }
+        try windows.setFrame(target.frame, of: window.id, animated: target.canGlide && preferences().animatesSteps,
+                             anchor: nil) { [weak self] change in
+            guard case .applied(let applied) = change, applied != from || applied == target.frame else { return }
+            // Another window may have changed since this glide started.
+            _ = self?.undoHistory.travel(travel, count: count, for: window.id, from: from)
+        }
     }
 
     private func cycle(step: Int, count: Int, query: String? = nil, current: UUID? = nil) throws {

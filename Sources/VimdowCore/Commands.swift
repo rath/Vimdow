@@ -99,10 +99,26 @@ public protocol WindowControlling: AnyObject {
     func isWindowAlive(_ id: UUID) throws -> Bool
     /// Animated changes return immediately. Until the window arrives,
     /// `focusedWindow()` reports the destination so that repeated steps add up.
-    func setFrame(_ frame: CGRect, of id: UUID, animated: Bool) throws
+    /// Reports the frame the application actually accepted, including observable partial writes.
+    /// Retargeting a glide replaces its pending completion.
+    func setFrame(_ frame: CGRect, of id: UUID, animated: Bool, anchor: ResizeAnchor?,
+                  completion: @escaping @MainActor (FrameChange) -> Void) throws
+    /// Lands an in-flight change before an independent command uses its geometry.
+    func finishFrameChange(of id: UUID) throws -> CGRect?
     func screenFrames() -> [CGRect]
     /// Display areas outside the menu bar and Dock, in window-frame coordinates.
     func visibleScreenFrames() -> [CGRect]
+}
+
+public enum FrameChange: Sendable {
+    case applied(CGRect)
+    case interrupted(CGRect)
+
+    public var frame: CGRect {
+        switch self {
+        case .applied(let frame), .interrupted(let frame): frame
+        }
+    }
 }
 
 @MainActor
