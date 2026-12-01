@@ -16,9 +16,33 @@ pretendard_version="1.3.9"
 cdn="https://cdn.jsdelivr.net/npm"
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-fonts="$root/site/static/fonts"
-work="$(mktemp -d)"
-trap 'rm -rf "$work"' EXIT
+destination="$root/site/static/fonts"
+lock="$root/site/static/.fonts.lock"
+mkdir "$lock" 2>/dev/null || { echo "Another font generation is in progress ($lock)." >&2; exit 1; }
+stage=""
+cleanup() {
+  local status=$?
+  trap - EXIT
+  if [[ -n "$stage" ]]; then
+    if [[ -e "$stage/previous" && ! -e "$destination" ]]; then
+      if ! mv "$stage/previous" "$destination"; then
+        echo "Restore the previous fonts from $stage/previous." >&2
+        rmdir "$lock"
+        exit 1
+      fi
+    fi
+    rm -rf "$stage"
+  fi
+  rmdir "$lock"
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+stage="$(mktemp -d "$root/site/static/.fonts.XXXXXX")"
+work="$stage/downloads"
+fonts="$stage/output"
+mkdir -p "$work"
 
 # ASCII, Latin-1, general punctuation, arrows, and the modifier-key symbols.
 unicodes="U+0020-007E,U+00A0-00FF,U+2010-2027,U+2030-203A,U+2190-2193,U+21E7,U+2303,U+2318,U+2325,U+238B"
@@ -31,7 +55,6 @@ subset() {
     --no-hinting --desubroutinize --flavor=woff2 --output-file="$fonts/$family-$weight.woff2"
 }
 
-rm -rf "$fonts"
 mkdir -p "$fonts/pretendard/woff2-dynamic-subset"
 
 subset iosevka 400 ""
@@ -49,4 +72,8 @@ grep -o 'PretendardVariable\.subset\.[0-9]*\.woff2' "$fonts/pretendard/pretendar
       "$pretendard/web/variable/woff2-dynamic-subset/$file"
   done
 
+if [[ -e "$destination" ]]; then
+  mv "$destination" "$stage/previous"
+fi
+mv "$fonts" "$destination"
 echo "wrote Iosevka, Iosevka Aile, and Pretendard into site/static/fonts"

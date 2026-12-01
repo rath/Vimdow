@@ -15,10 +15,8 @@ set -euo pipefail
 
 readonly REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 readonly NOTARY_PROFILE="${NOTARY_PROFILE:-vimdow-notary}"
-readonly OUT="$REPO_ROOT/build/release"
-readonly ARCHIVE="$OUT/VimdowManager.xcarchive"
-readonly APP="$OUT/export/Vimdow.app"
-readonly ZIP="$OUT/Vimdow.zip"
+readonly DESTINATION="$REPO_ROOT/build/release"
+readonly PUBLISHED_ZIP="$DESTINATION/Vimdow.zip"
 readonly SEMVER='^[0-9]+\.[0-9]+\.[0-9]+$'
 
 fail() {
@@ -78,6 +76,34 @@ if [[ -z "$identities" || "$(wc -l <<<"$identities")" -ne 1 ]]; then
 fi
 team_id="$(sed -E 's/.*\(([A-Z0-9]{10})\)".*/\1/' <<<"$identities")"
 
+mkdir -p "$REPO_ROOT/build"
+readonly LOCK="$REPO_ROOT/build/.release.lock"
+mkdir "$LOCK" 2>/dev/null || fail "Another release is in progress ($LOCK)."
+stage=""
+bumped=false
+cleanup() {
+  local status=$?
+  trap - EXIT
+  if [[ -n "$stage" ]]; then
+    if [[ -e "$stage/previous" && ! -e "$DESTINATION" ]]; then
+      if ! mv "$stage/previous" "$DESTINATION"; then
+        echo "Restore the previous release from $stage/previous." >&2
+        rmdir "$LOCK"
+        exit 1
+      fi
+    fi
+    rm -rf "$stage"
+  fi
+  rmdir "$LOCK"
+  if [[ "$status" -ne 0 && "$bumped" == true ]]; then
+    echo "The version bump to $version is committed. After fixing the problem, rerun scripts/release.sh without an argument." >&2
+  fi
+  exit "$status"
+}
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 if [[ -n "$bump" ]]; then
   sed -i '' -E \
     -e "s/^( *MARKETING_VERSION: )\".*\"\$/\\1\"$version\"/" \
@@ -85,8 +111,7 @@ if [[ -n "$bump" ]]; then
   git commit -q -m "chore(release): bump version to $version" \
     -m "- Set MARKETING_VERSION to $version and CURRENT_PROJECT_VERSION to $build" \
     -- project.yml
-  trap '[[ $? -eq 0 ]] || echo "The version bump to $version is committed." \
-    "After fixing the problem, rerun scripts/release.sh without an argument." >&2' EXIT
+  bumped=true
 fi
 
 ./scripts/setup.sh
@@ -94,7 +119,11 @@ xcodebuild -project VimdowManager.xcodeproj -scheme VimdowCore \
   -destination 'platform=macOS' -derivedDataPath DerivedData \
   -onlyUsePackageVersionsFromResolvedFile -quiet test
 
-rm -rf "$OUT"
+stage="$(mktemp -d "$REPO_ROOT/build/.release.XXXXXX")"
+readonly OUT="$stage/output"
+readonly ARCHIVE="$OUT/VimdowManager.xcarchive"
+readonly APP="$OUT/export/Vimdow.app"
+readonly ZIP="$OUT/Vimdow.zip"
 mkdir -p "$OUT"
 xcodebuild -project VimdowManager.xcodeproj -scheme VimdowManager \
   -configuration Release -derivedDataPath "$OUT/DerivedData" \
@@ -163,17 +192,21 @@ spctl --assess --type execute "$APP"
 
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
 checksum="$(shasum -a 256 "$ZIP" | cut -d ' ' -f 1)"
+if [[ -e "$DESTINATION" ]]; then
+  mv "$DESTINATION" "$stage/previous"
+fi
+mv "$OUT" "$DESTINATION"
 if [[ -z "${tagged:-}" ]]; then
   git tag -a "$TAG" -m "Vimdow $version"
 fi
 
 cat <<DONE
 
-Built ${ZIP#"$REPO_ROOT/"} for Vimdow $version ($build), notarized and tagged $TAG.
+Built ${PUBLISHED_ZIP#"$REPO_ROOT/"} for Vimdow $version ($build), notarized and tagged $TAG.
 SHA-256: $checksum
 
 To publish a draft release:
   git push origin HEAD $TAG
-  gh release create $TAG ${ZIP#"$REPO_ROOT/"} --draft --verify-tag \\
+  gh release create $TAG ${PUBLISHED_ZIP#"$REPO_ROOT/"} --draft --verify-tag \\
     --title "Vimdow $version" --generate-notes
 DONE
