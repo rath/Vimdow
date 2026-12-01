@@ -184,10 +184,27 @@ extension SearchPanelTests {
         #expect(panes.allSatisfy { !$0.name.isEmpty && $0.kind == .settingsPane })
         #expect(panes.allSatisfy { !LauncherScan.excludedPaneIDs.contains($0.id) })
         #expect(!panes.contains { $0.name == "PowerPreferences" })
-        #expect(panes.contains { LauncherHistory.normalize($0.name) == "wi fi" })
+        #expect(!LauncherMatcher.rank(panes, query: "Wi-Fi", history: LauncherHistory()).isEmpty)
         let battery = try #require(panes.first { $0.id == "com.apple.Battery-Settings.extension" })
         #expect(battery.name != "PowerPreferences")
         #expect(!battery.aliases.isEmpty)
+    }
+
+    @Test func koreanSystemPanesKeepTheirEnglishSearchNames() throws {
+        let panes = LauncherScan.settingsPanes(preferredLanguages: ["ko-KR"])
+        for (korean, english) in [("배터리", "Battery"), ("일반", "General")] {
+            let pane = try #require(panes.first { $0.name == korean })
+            for query in [korean, english] {
+                #expect(LauncherMatcher.rank(panes, query: query, history: LauncherHistory()).contains(pane))
+            }
+        }
+        let extensionRoot = URL(fileURLWithPath: LauncherScan.paneRoots[0])
+        let general = try #require(Bundle(url: extensionRoot.appendingPathComponent("GeneralSettings.appex")))
+        let battery = try #require(Bundle(url: extensionRoot.appendingPathComponent("PowerPreferences.appex")))
+        #expect(LauncherScan.legacyLocalizedString("CFBundleDisplayName", table: "InfoPlist",
+                                                    in: general, languages: ["ko-KR"]) == "일반")
+        #expect(LauncherScan.legacyLocalizedString("BATTERY_PREF_TITLE", table: "Localizable",
+                                                    in: battery, languages: ["en"]) == "Battery")
     }
 
     @Test func launcherCatalogFindsSystemApplicationsWithoutDuplicates() {

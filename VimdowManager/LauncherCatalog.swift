@@ -91,20 +91,20 @@ enum LauncherScan {
         return LauncherItem(id: path, name: name, aliases: distinct(aliases, excluding: name), kind: .application)
     }
 
-    static func settingsPanes() -> [LauncherItem] {
+    static func settingsPanes(preferredLanguages: [String] = Locale.preferredLanguages) -> [LauncherItem] {
         var items: [LauncherItem] = []
         for root in paneRoots {
             guard let entries = try? FileManager.default.contentsOfDirectory(
                 at: URL(fileURLWithPath: root), includingPropertiesForKeys: nil,
                 options: [.skipsHiddenFiles, .skipsPackageDescendants]) else { continue }
             for url in entries where url.pathExtension == "appex" {
-                if let item = settingsPane(at: url) { items.append(item) }
+                if let item = settingsPane(at: url, preferredLanguages: preferredLanguages) { items.append(item) }
             }
         }
         return items.sorted { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
     }
 
-    static func settingsPane(at url: URL) -> LauncherItem? {
+    static func settingsPane(at url: URL, preferredLanguages: [String]) -> LauncherItem? {
         guard let bundle = Bundle(url: url), let identifier = bundle.bundleIdentifier,
               !excludedPaneIDs.contains(identifier),
               let attributes = bundle.infoDictionary?["EXAppExtensionAttributes"] as? [String: Any],
@@ -114,18 +114,47 @@ enum LauncherScan {
         let rawDisplayName = bundle.infoDictionary?["CFBundleDisplayName"] as? String
         let rawName = bundle.infoDictionary?["CFBundleName"] as? String
         let override = paneNameOverrides[identifier]
-        let name = bundle.localizedInfoDictionary?["CFBundleDisplayName"] as? String
-            ?? override.flatMap { localizedString($0.nameKey, in: bundle) }
-            ?? rawDisplayName ?? rawName
+        func title(in languages: [String]) -> String? {
+            override.flatMap { localizedString($0.nameKey, table: "Localizable", in: bundle, languages: languages) }
+                ?? localizedString("CFBundleDisplayName", table: "InfoPlist", in: bundle, languages: languages)
+        }
+        let name = title(in: preferredLanguages) ?? rawDisplayName ?? rawName
         guard let name, !name.isEmpty else { return nil }
-        let aliases = (override?.aliasKeys ?? []).map { localizedString($0, in: bundle) } + [rawDisplayName, rawName]
+        var aliases = [title(in: ["en"]), rawDisplayName, rawName]
+        for key in override?.aliasKeys ?? [] {
+            aliases.append(localizedString(key, table: "Localizable", in: bundle, languages: preferredLanguages))
+            aliases.append(localizedString(key, table: "Localizable", in: bundle, languages: ["en"]))
+        }
         return LauncherItem(id: identifier, name: name, aliases: distinct(aliases, excluding: name), kind: .settingsPane)
     }
 
-    /// A string from the bundle's default table, or nil when the table has no such key.
-    private static func localizedString(_ key: String, in bundle: Bundle) -> String? {
-        let value = bundle.localizedString(forKey: key, value: nil, table: nil)
-        return value == key ? nil : value
+    private static func localizedString(_ key: String, table: String, in bundle: Bundle, languages: [String]) -> String? {
+        if #available(macOS 15.4, *) {
+            let value = bundle.localizedString(forKey: key, value: nil, table: table,
+                                               localizations: languages.map { Locale.Language(identifier: $0) })
+            return value == key ? nil : value
+        }
+        return legacyLocalizedString(key, table: table, in: bundle, languages: languages)
+    }
+
+    /// Older Foundation versions restrict implicit lookups to the main app's languages.
+    /// System extensions ship either per-language strings or a combined localization table.
+    static func legacyLocalizedString(_ key: String, table: String, in bundle: Bundle, languages: [String]) -> String? {
+        let combined = bundle.url(forResource: table, withExtension: "loctable").flatMap { url in
+            (try? Data(contentsOf: url)).flatMap {
+                (try? PropertyListSerialization.propertyList(from: $0, format: nil)) as? [String: Any]
+            }
+        }
+        let available = Set(bundle.localizations).union(combined?.keys.map { $0 } ?? [])
+        let preferred = Bundle.preferredLocalizations(from: available.sorted(), forPreferences: languages)
+        for language in preferred + [bundle.developmentLocalization ?? "en", "en", "Base"] {
+            if let strings = combined?[language] as? [String: Any], let value = strings[key] as? String { return value }
+            if let path = bundle.path(forResource: language, ofType: "lproj"), let localized = Bundle(path: path) {
+                let value = localized.localizedString(forKey: key, value: nil, table: table)
+                if value != key { return value }
+            }
+        }
+        return nil
     }
 
     private static func distinct(_ candidates: [String?], excluding name: String) -> [String] {
