@@ -204,8 +204,11 @@
   }
 
   function schedule() {
-    if (playing() && frameRequest === null) {
+    if (!playing()) {
+      if (frameRequest !== null) { window.cancelAnimationFrame(frameRequest); }
+      frameRequest = null;
       lastTick = null;
+    } else if (frameRequest === null) {
       frameRequest = window.requestAnimationFrame(tick);
     }
   }
