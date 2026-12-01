@@ -47,6 +47,8 @@ in the relevant PR or issue. Check supported OS versions before a release.
   active.
 - [ ] **Window selection:** use Q with more than nine windows, page again,
   and select a number. The right window activates and the pointer centers on it.
+  Give two windows of the same app identical bounds and minimize one. Only
+  the visible one should get a number; restoring its sibling should show both.
   Each number is large, white, and centered in a 160-point translucent black
   badge. Check bright/dark windows, small windows, mixed display scales, and
   displays above/left of primary. Overlapping badges form a readable grid near

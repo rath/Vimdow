@@ -52,10 +52,15 @@ final class WindowService: WindowControlling {
             AXUIElementSetMessagingTimeout(app, 0.25)
             guard let elements = try? attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { continue }
             let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "Application"
+            var remaining = visible[pid, default: []]
             for (index, element) in elements.enumerated() {
                 AXUIElementSetMessagingTimeout(element, 0.25)
                 guard let frame = try? frame(of: element), frame.width >= 50, frame.height >= 50,
-                      visible[pid, default: []].contains(where: { matches($0, frame) }) else { continue }
+                      let match = remaining.firstIndex(where: { FocusResolution.matches($0, frame, tolerance: 1) }),
+                      (try? isMinimized(element)) == false else { continue }
+                // Minimized windows can keep the exact bounds of a visible sibling.
+                // Each WindowServer entry accounts for at most one AX window.
+                remaining.remove(at: match)
                 let id = remember(Handle(pid: pid, app: app, window: element))
                 live.insert(id)
                 result.append((WindowInfo(id: id, name: name, frame: frame, isFocused: focused?.id == id), pid, index))
@@ -300,8 +305,11 @@ final class WindowService: WindowControlling {
         }
     }
 
-    private func matches(_ lhs: CGRect, _ rhs: CGRect) -> Bool {
-        abs(lhs.minX - rhs.minX) < 1 && abs(lhs.minY - rhs.minY) < 1
-            && abs(lhs.width - rhs.width) < 1 && abs(lhs.height - rhs.height) < 1
+    private func isMinimized(_ window: AXUIElement) throws -> Bool {
+        var value: CFTypeRef?
+        let status = AXUIElementCopyAttributeValue(window, kAXMinimizedAttribute as CFString, &value)
+        if status == .attributeUnsupported || status == .notImplemented || status == .noValue { return false }
+        try check(status)
+        return value as? Bool == true
     }
 }
