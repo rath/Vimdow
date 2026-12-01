@@ -84,6 +84,7 @@ targets:
       - VimdowManager/WindowPresentation.swift
       - VimdowManager/LauncherPanel.swift
       - VimdowManager/LauncherCatalog.swift
+      - VimdowManager/LauncherController.swift
       - VimdowManager/SettingsWindowController.swift
       - VimdowManager/SettingsStore.swift
       - VimdowManager/LoginItem.swift

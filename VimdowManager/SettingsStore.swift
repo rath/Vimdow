@@ -4,6 +4,7 @@ import VimdowCore
 @MainActor
 final class SettingsStore {
     private let defaults: UserDefaults
+    private(set) var launcherHistoryGeneration = UUID()
     var onDisplayBehaviorChange: (() -> Void)?
     var onTmuxPaneNumbersChange: ((Bool) -> Void)?
     var onDimmingChange: ((Bool) -> Void)?
@@ -91,6 +92,7 @@ final class SettingsStore {
     }
 
     func restoreDefaults() {
+        launcherHistoryGeneration = UUID()
         let previous = preferences.displayBehavior
         let tmuxWasEnabled = showsTmuxPaneNumbers
         let dimWasEnabled = dimsOtherWindows

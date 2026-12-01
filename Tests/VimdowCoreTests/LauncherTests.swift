@@ -106,3 +106,41 @@ private func names(_ query: String, in items: [LauncherItem] = catalog,
     let data = try JSONEncoder().encode(history)
     #expect(try JSONDecoder().decode(LauncherHistory.self, from: data) == history)
 }
+
+@Test func replacingAQueryPrunesUnreferencedUseCounts() {
+    var history = LauncherHistory()
+    for index in 0..<600 { history.record(query: "same query", itemID: "item\(index)") }
+    #expect(history.entries.count == 1)
+    #expect(history.useCounts == ["item599": 1])
+    history.record(query: "another query", itemID: "item599")
+    history.record(query: "same query", itemID: "new item")
+    #expect(history.useCounts == ["item599": 2, "new item": 1])
+    history.recordUse(of: "item599")
+    history.recordUse(of: "removed item")
+    #expect(history.useCounts == ["item599": 3, "new item": 1])
+    #expect(history.preferredItemID(for: "same query") == "new item")
+}
+
+@Test func decodingHistoryNormalizesOldEntriesAndPrunesOrphanCounts() throws {
+    let rows: [[String: Any]] = [
+        ["query": " WI-FI ", "itemID": "old", "date": 1],
+        ["query": "wi fi", "itemID": "new", "date": 2],
+        ["query": "  ", "itemID": "blank", "date": 3],
+        ["query": "missing", "itemID": "", "date": 4],
+        ["query": "other", "itemID": "negative", "date": 5],
+    ]
+    let data = try JSONSerialization.data(withJSONObject: [
+        "entries": rows, "useCounts": ["old": 90, "new": Int.max, "orphan": 3, "negative": -1],
+    ])
+    var history = try JSONDecoder().decode(LauncherHistory.self, from: data)
+    #expect(history.entries.map(\.query) == ["wi fi", "other"])
+    #expect(history.useCounts == ["new": Int.max, "negative": 1])
+    history.record(query: "wi fi", itemID: "new")
+    #expect(history.useCount(of: "new") == Int.max)
+    let many = (0..<600).map { ["query": "q\($0)", "itemID": "item\($0)", "date": $0] as [String: Any] }
+    let bounded = try JSONDecoder().decode(LauncherHistory.self,
+        from: JSONSerialization.data(withJSONObject: ["entries": many]))
+    #expect(bounded.entries.count == LauncherHistory.limit)
+    #expect(bounded.entries.first?.query == "q100")
+    #expect(bounded.useCounts.count == LauncherHistory.limit)
+}

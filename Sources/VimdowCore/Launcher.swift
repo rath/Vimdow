@@ -46,14 +46,30 @@ public struct LauncherHistory: Codable, Equatable, Sendable {
 
     public init() {}
 
+    private enum CodingKeys: String, CodingKey { case entries, useCounts }
+
+    public init(from decoder: any Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        let saved = try container.decode([Entry].self, forKey: .entries)
+        var seen: Set<String> = []
+        // Old data is already oldest first. Keep the last choice for each normalized query.
+        let unique = saved.reversed().compactMap { entry -> Entry? in
+            let query = Self.normalize(entry.query)
+            guard !query.isEmpty, !entry.itemID.isEmpty, seen.insert(query).inserted else { return nil }
+            return Entry(query: query, itemID: entry.itemID, date: entry.date)
+        }
+        entries = Array(unique.prefix(Self.limit).reversed())
+        let counts = try container.decodeIfPresent([String: Int].self, forKey: .useCounts) ?? [:]
+        for entry in entries { useCounts[entry.itemID] = max(1, counts[entry.itemID] ?? 1) }
+    }
+
     public mutating func record(query: String, itemID: String, at date: Date = .now) {
         let normalized = Self.normalize(query)
-        guard !normalized.isEmpty else { return }
+        guard !normalized.isEmpty, !itemID.isEmpty else { return }
         entries.removeAll { $0.query == normalized }
         entries.append(Entry(query: normalized, itemID: itemID, date: date))
-        useCounts[itemID, default: 0] += 1
-        guard entries.count > Self.limit else { return }
-        entries.removeFirst(entries.count - Self.limit)
+        recordUse(of: itemID)
+        entries.removeFirst(max(0, entries.count - Self.limit))
         let referenced = Set(entries.map(\.itemID))
         useCounts = useCounts.filter { referenced.contains($0.key) }
     }
@@ -65,6 +81,13 @@ public struct LauncherHistory: Codable, Equatable, Sendable {
     }
 
     public func useCount(of itemID: String) -> Int { useCounts[itemID] ?? 0 }
+
+    /// Counts a successful launch whose query was superseded while the app opened.
+    public mutating func recordUse(of itemID: String) {
+        guard entries.contains(where: { $0.itemID == itemID }) else { return }
+        let uses = useCounts[itemID, default: 0]
+        useCounts[itemID] = uses == Int.max ? uses : uses + 1
+    }
 
     /// The words of `text` joined by single spaces; see `LauncherMatcher.words`.
     public static func normalize(_ text: String) -> String {

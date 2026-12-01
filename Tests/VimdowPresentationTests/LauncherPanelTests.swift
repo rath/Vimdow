@@ -4,6 +4,12 @@ import VimdowCore
 
 // Share the serialized suite with search tests: both exercise real key windows.
 extension SearchPanelTests {
+    @MainActor
+    private final class OpenRequests {
+        var pending: [String: CheckedContinuation<Void, any Error>] = [:]
+        var acceptsSettings = false
+    }
+
     private static let items = ["Terminal", "TextEdit", "Time Machine"].map {
         LauncherItem(id: "/Applications/\($0).app", name: $0, kind: .application)
     }
@@ -216,5 +222,83 @@ extension SearchPanelTests {
         let safariResults = LauncherMatcher.rank(applications, query: "Safari", history: LauncherHistory())
         #expect(safariResults.contains { $0.id == safari.path })
         #expect(Set(applications.map(\.id)).count == applications.count)
+    }
+
+    @Test func launcherCatalogRequiresAnExecutableApplicationBundle() throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? fm.removeItem(at: root) }
+        let empty = root.appendingPathComponent("Empty.app")
+        try Data().write(to: empty)
+        #expect(LauncherScan.application(at: empty, fileManager: fm) == nil)
+        for (name, type, executable) in [("Missing", "APPL", false), ("WrongType", "BNDL", true),
+                                         ("Valid", "APPL", true), ("FinderType", "FNDR", true)] {
+            let url = root.appendingPathComponent("\(name).app")
+            let contents = url.appendingPathComponent("Contents")
+            let binary = contents.appendingPathComponent("MacOS/Test")
+            try fm.createDirectory(at: binary.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let info = ["CFBundleIdentifier": "local.vimdow-test.\(name)", "CFBundlePackageType": type,
+                        "CFBundleExecutable": "Test", "CFBundleName": name]
+            try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+                .write(to: contents.appendingPathComponent("Info.plist"))
+            if executable {
+                try Data("#!/bin/sh\nexit 0\n".utf8).write(to: binary)
+                try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: binary.path)
+            }
+            #expect((LauncherScan.application(at: url, fileManager: fm) != nil) == (executable && type != "BNDL"))
+        }
+    }
+
+    @Test func launcherLearnsOnlySuccessfulCurrentSelections() async throws {
+        _ = NSApplication.shared
+        let suite = "vimdow.launcher-tests.\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let store = SettingsStore(defaults: defaults)
+        let requests = OpenRequests()
+        let controller = LauncherController(store: store, openApplication: { url in
+            try await withCheckedThrowingContinuation { requests.pending[url.path] = $0 }
+        }, openSettings: { _ in requests.acceptsSettings })
+        let first = Self.items[0], second = Self.items[1], third = Self.items[2]
+        func settle(_ item: LauncherItem, succeeds: Bool) async throws {
+            let continuation = try #require(requests.pending[item.id])
+            requests.pending.removeValue(forKey: item.id)
+            if succeeds { continuation.resume() }
+            else { continuation.resume(throwing: CocoaError(.fileNoSuchFile)) }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        controller.open(first, query: "te")
+        controller.open(second, query: " TE ")
+        try await Task.sleep(for: .milliseconds(20))
+        #expect(store.launcherHistory.entries.isEmpty)
+        try await settle(second, succeeds: true)
+        try await settle(first, succeeds: true)
+        #expect(store.launcherHistory.preferredItemID(for: "te") == second.id)
+        controller.open(first, query: "te")
+        controller.open(third, query: "ti")
+        try await Task.sleep(for: .milliseconds(20))
+        try await settle(third, succeeds: true)
+        try await settle(first, succeeds: true)
+        #expect(store.launcherHistory.preferredItemID(for: "te") == first.id)
+        #expect(store.launcherHistory.preferredItemID(for: "ti") == third.id)
+        controller.open(first, query: "te")
+        controller.open(second, query: "te")
+        try await Task.sleep(for: .milliseconds(20))
+        try await settle(second, succeeds: false)
+        try await settle(first, succeeds: true)
+        #expect(store.launcherHistory.preferredItemID(for: "te") == first.id)
+        #expect(store.launcherHistory.useCount(of: first.id) == 2)
+        controller.open(first, query: "old")
+        try await Task.sleep(for: .milliseconds(20))
+        store.restoreDefaults()
+        try await settle(first, succeeds: true)
+        #expect(store.launcherHistory.entries.isEmpty)
+        let pane = LauncherItem(id: "com.apple.General-Settings.extension", name: "General", kind: .settingsPane)
+        controller.open(pane, query: "gen")
+        #expect(store.launcherHistory.entries.isEmpty)
+        requests.acceptsSettings = true
+        controller.open(pane, query: "gen")
+        #expect(store.launcherHistory.preferredItemID(for: "gen") == pane.id)
     }
 }

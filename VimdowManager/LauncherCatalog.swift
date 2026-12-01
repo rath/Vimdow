@@ -82,10 +82,16 @@ enum LauncherScan {
     }
 
     static func application(at url: URL, fileManager: FileManager) -> LauncherItem? {
+        guard let bundle = Bundle(url: url),
+              let packageType = bundle.infoDictionary?["CFBundlePackageType"] as? String,
+              ["APPL", "FNDR"].contains(packageType),
+              let executable = bundle.executableURL?.resolvingSymlinksInPath(),
+              (try? executable.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
+              fileManager.isExecutableFile(atPath: executable.path) else { return nil }
         let path = url.resolvingSymlinksInPath().path
         let name = fileManager.displayName(atPath: path)
         guard !name.isEmpty else { return nil }
-        let info = Bundle(url: url)?.infoDictionary
+        let info = bundle.infoDictionary
         let aliases = [url.deletingPathExtension().lastPathComponent,
                        info?["CFBundleDisplayName"] as? String, info?["CFBundleName"] as? String]
         return LauncherItem(id: path, name: name, aliases: distinct(aliases, excluding: name), kind: .application)
