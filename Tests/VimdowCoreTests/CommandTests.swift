@@ -866,6 +866,8 @@ private final class FakeWindows: WindowControlling {
                    frame: CGRect(x: index * 100, y: 100, width: 400, height: 300), isFocused: index == 0)
     }
     var failure: WindowFailure?
+    var focusedWindowFailure: WindowFailure?
+    var focusFailures: [UUID: WindowFailure] = [:]
     var focused: [UUID] = []
     var frames: [CGRect] = []
     var animations: [Bool] = []
@@ -887,6 +889,7 @@ private final class FakeWindows: WindowControlling {
     func isWindowAlive(_ id: UUID) throws -> Bool { try check(); return list.contains { $0.id == id } }
     func focusedWindow() throws -> WindowInfo {
         try check()
+        if let focusedWindowFailure { throw focusedWindowFailure }
         guard let window = list.first else { throw WindowFailure.noFocusedWindow }
         if let glide = pending[window.id] {
             return WindowInfo(id: window.id, name: window.name, frame: glide.frame, isFocused: window.isFocused)
@@ -895,6 +898,7 @@ private final class FakeWindows: WindowControlling {
     }
     func focus(_ id: UUID, movePointer: Bool) throws {
         try check()
+        if let failure = focusFailures[id] { throw failure }
         guard list.contains(where: { $0.id == id }) else { throw WindowFailure.unavailableWindow }
         focused.append(id)
         if movePointer { pointerMoves += 1 }
@@ -1279,4 +1283,27 @@ private final class FakePresentation: CommandPresenting {
     #expect(windows.focused == [windows.list[0].id])
     #expect(controller.mode == .command)
     #expect(!ui.searchVisible)
+}
+
+@Test @MainActor func searchCanSelectMatchesWhenTheOriginStopsResponding() {
+    let windows = FakeWindows(), ui = FakePresentation()
+    let controller = CommandCoordinator(windows: windows, presentation: ui)
+    let origin = windows.list[0].id, firstFinder = windows.list[1].id
+    controller.handle(.enter)
+    controller.handle(.search)
+    windows.focusFailures[origin] = .accessibility(-25204)
+    controller.finishSearch("Finder")
+    #expect(windows.focused == [firstFinder])
+    controller.handle(.repeatSearch(-1))
+    #expect(windows.focused.last == windows.list[11].id)
+    windows.focusedWindowFailure = .accessibility(-25204)
+    controller.handle(.search)
+    #expect(ui.searchVisible)
+    controller.finishSearch("Finder")
+    #expect(windows.focused.last == firstFinder)
+    #expect(ui.errors.isEmpty)
+    windows.focusedWindowFailure = .permissionDenied
+    controller.handle(.search)
+    #expect(!ui.searchVisible && controller.mode == .normal)
+    #expect(ui.errors.last as? WindowFailure == .permissionDenied)
 }

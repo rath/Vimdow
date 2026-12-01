@@ -153,7 +153,8 @@ public final class CommandCoordinator {
             presentation.showGuides(page)
         case .search:
             do { previousWindow = try windows.focusedWindow().id }
-            catch WindowFailure.noFocusedWindow { previousWindow = nil }
+            catch WindowFailure.permissionDenied { throw WindowFailure.permissionDenied }
+            catch { previousWindow = nil }
             transition(to: .search)
             presentation.showSearch()
         case .repeatSearch(let step):
@@ -230,13 +231,13 @@ public final class CommandCoordinator {
         previousWindow = nil
         transition(to: .command)
         do {
+            if let query, !query.isEmpty {
+                lastQuery = query
+                if try cycle(step: 1, count: 1, query: query, current: previous) { return }
+            }
             if let previous {
                 do { try windows.focus(previous, movePointer: false) }
                 catch WindowFailure.unavailableWindow { /* The app may have closed during the search. */ }
-            }
-            if let query, !query.isEmpty {
-                lastQuery = query
-                try cycle(step: 1, count: 1, query: query, current: previous)
             }
         } catch {
             if error as? WindowFailure == .permissionDenied { transition(to: .normal) }
@@ -333,13 +334,15 @@ public final class CommandCoordinator {
         }
     }
 
-    private func cycle(step: Int, count: Int, query: String? = nil, current: UUID? = nil) throws {
+    @discardableResult
+    private func cycle(step: Int, count: Int, query: String? = nil, current: UUID? = nil) throws -> Bool {
         leaveNumbers()
         let list = try windows.windows()
         let focused = current ?? list.first(where: \.isFocused)?.id
-        if let index = WindowSelection.index(in: list, current: focused, step: step, count: count, query: query) {
-            try windows.focus(list[index].id, movePointer: false)
-        }
+        guard let index = WindowSelection.index(in: list, current: focused, step: step, count: count, query: query)
+        else { return false }
+        try windows.focus(list[index].id, movePointer: false)
+        return true
     }
 
     private func pruneMarks() throws {
