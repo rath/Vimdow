@@ -13,6 +13,7 @@ Usage: indexnow.py [--dry-run]
 from __future__ import annotations
 
 import json
+import socket
 import sys
 import urllib.error
 import urllib.request
@@ -50,8 +51,9 @@ def main() -> int:
             status = response.status
     except urllib.error.HTTPError as error:
         status = error.code
-    except urllib.error.URLError as error:
-        print(f"::warning::IndexNow was unreachable ({error.reason}); the engines will still crawl the sitemap")
+    except (urllib.error.URLError, TimeoutError, socket.timeout) as error:
+        reason = error.reason if isinstance(error, urllib.error.URLError) else str(error)
+        print(f"::warning::IndexNow was unreachable ({reason}); the engines will still crawl the sitemap")
         return 0
     if status in (200, 202):
         print(f"IndexNow accepted {len(payload['urlList'])} URLs (HTTP {status})")
