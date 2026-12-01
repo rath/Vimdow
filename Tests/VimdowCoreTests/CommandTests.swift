@@ -695,6 +695,20 @@ import Testing
     #expect(windows.frames[0].minY == windows.visibleScreens[0].minY)
 }
 
+@Test(arguments: [SequenceKey.g, .z, .window, .only])
+@MainActor func sequenceKeysDiscardCountsBeforeGlobalCommands(_ key: SequenceKey) {
+    let windows = FakeWindows(), ui = FakePresentation()
+    let controller = CommandCoordinator(windows: windows, presentation: ui)
+    let initial = windows.list[0].frame
+    controller.handle(.enter)
+    controller.handle(.digit(3))
+    controller.handle(.sequence(key))
+    controller.handle(.toggleDimming)
+    controller.handle(.move(.right))
+    #expect(ui.dimToggles == 1)
+    #expect(windows.frames == [initial.offsetBy(dx: 20, dy: 0)])
+}
+
 @Test @MainActor func tilingFillsHalvesAndTheDisplayAndRepeatsAsNoOps() {
     let windows = FakeWindows()
     let controller = CommandCoordinator(windows: windows, presentation: FakePresentation())

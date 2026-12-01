@@ -137,6 +137,7 @@ public final class CommandCoordinator {
         case .place(let placement):
             try place(placement)
         case .sequence(let key):
+            prefix.reset()
             leaveNumbers()
             if key != .only { pendingKey = key } // A lone O means nothing.
         case .undo:
