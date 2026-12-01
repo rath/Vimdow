@@ -68,11 +68,13 @@ def main() -> int:
         if "".join(headline["lines"]).replace(" ", "") != copy["tagline"].replace(" ", ""):
             raise SystemExit(f"og.json: the {language['file']} headline lines no longer spell hero.tagline")
         tracking = headline.get("letterSpacing", [0] * len(headline["lines"]))
+        if len(tracking) != len(headline["lines"]):
+            raise SystemExit(f"og.json: the {language['file']} headline needs one letterSpacing value per line")
         lines = "\n".join(
             f'    <text x="{headline["x"]}" y="{FIRST_BASELINE + index * LINE_HEIGHT}"'
             + (f' letter-spacing="{spacing}"' if spacing else "")
             + f">{escape(line)}</text>"
-            for index, (line, spacing) in enumerate(zip(headline["lines"], tracking, strict=True))
+            for index, (line, spacing) in enumerate(zip(headline["lines"], tracking))
         )
         filled = template.substitute(
             tabs=tabs(languages, og, language),
