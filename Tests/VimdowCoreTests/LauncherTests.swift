@@ -47,6 +47,17 @@ private func names(_ query: String, in items: [LauncherItem] = catalog,
     #expect(names("zzz").isEmpty)
 }
 
+@Test func launcherHandlesAmbiguousAndRepeatedWordPrefixes() {
+    let ambiguous = app("aa ab")
+    #expect(names("aab", in: [ambiguous]) == [ambiguous.name])
+    #expect(names("aaab", in: [ambiguous]) == [ambiguous.name])
+    let repeated = app(Array(repeating: "aa", count: 30).joined(separator: " "))
+    let query = String(repeating: "a", count: 45)
+    #expect(names(query, in: [repeated]) == [repeated.name])
+    #expect(names(query + "b", in: [repeated]).isEmpty)
+    #expect(names("한글입", in: [app("한글 입력기")]) == ["한글 입력기"])
+}
+
 @Test func launcherAliasesMatchAtTheirOwnTier() {
     let battery = pane("Battery", id: "com.apple.Battery-Settings.extension", aliases: ["Energy", "PowerPreferences"])
     let items = catalog + [battery]

@@ -142,25 +142,32 @@ public enum LauncherMatcher {
         let joined = words.joined(separator: " ")
         if joined == spaced { return 0 }
         if joined.hasPrefix(spaced) { return 1 }
-        if words.indices.dropFirst().contains(where: { words[$0...].joined(separator: " ").hasPrefix(spaced) }) {
-            return 2
-        }
-        if spansWordPrefixes(compact[...], words: words[...]) { return 3 }
+        if joined.contains(" " + spaced) { return 2 }
+        if spansWordPrefixes(compact, words: words) { return 3 }
         if joined.contains(spaced) { return 4 }
         return nil
     }
 
     /// True when `query` splits into non-empty prefixes of consecutive leading words,
     /// as "gc" does for "google chrome" and "wifi" does for "wi fi".
-    private static func spansWordPrefixes(_ query: Substring, words: ArraySlice<String>) -> Bool {
-        if query.isEmpty { return true }
-        guard let word = words.first else { return false }
-        var wordIndex = word.startIndex
-        var queryIndex = query.startIndex
-        while wordIndex < word.endIndex, queryIndex < query.endIndex, word[wordIndex] == query[queryIndex] {
-            wordIndex = word.index(after: wordIndex)
-            queryIndex = query.index(after: queryIndex)
-            if spansWordPrefixes(query[queryIndex...], words: words.dropFirst()) { return true }
+    private static func spansWordPrefixes(_ query: String, words: [String]) -> Bool {
+        guard words.first?.first == query.first else { return false }
+        // Different splits can reach the same query position. Try each position
+        // just once per word, even for names with many repeated prefixes.
+        var starts: Set<String.Index> = [query.startIndex]
+        for word in words {
+            var next: Set<String.Index> = []
+            for start in starts {
+                var index = start
+                for character in word {
+                    guard character == query[index] else { break }
+                    query.formIndex(after: &index)
+                    if index == query.endIndex { return true }
+                    next.insert(index)
+                }
+            }
+            guard !next.isEmpty else { return false }
+            starts = next
         }
         return false
     }
