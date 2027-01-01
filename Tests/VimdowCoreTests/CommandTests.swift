@@ -1094,6 +1094,43 @@ private final class FakePresentation: CommandPresenting {
     #expect(ui.guides.first?.id == windows.list[0].id)
 }
 
+@Test @MainActor func closingANumberedWindowDismissesOnlyTheAffectedPage() {
+    let windows = FakeWindows()
+    let ui = FakePresentation()
+    let controller = CommandCoordinator(windows: windows, presentation: ui)
+    controller.handle(.enter)
+    controller.handle(.quickSwitch)
+    controller.handle(.quickSwitch)
+    controller.windowClosed(windows.list.removeFirst().id)
+    #expect(controller.mode == .quickSwitch)
+    #expect(ui.guides.count == 3)
+    controller.windowClosed(windows.list.removeLast().id)
+    #expect(controller.mode == .normal)
+    #expect(ui.guides.isEmpty)
+    controller.handle(.digit(3))
+    #expect(windows.focused.isEmpty)
+    #expect(ui.errors.isEmpty)
+    controller.handle(.enter)
+    controller.handle(.quickSwitch)
+    #expect(ui.guides.first?.id == windows.list.first?.id)
+}
+
+@Test @MainActor func desktopChangesCancelNumberedSelectionWithoutInterruptingOtherModes() {
+    let windows = FakeWindows()
+    let ui = FakePresentation()
+    let controller = CommandCoordinator(windows: windows, presentation: ui)
+    controller.handle(.enter)
+    controller.handle(.quickSwitch)
+    controller.cancelNumberedSelection()
+    #expect(controller.mode == .normal)
+    #expect(ui.guides.isEmpty)
+    controller.handle(.enter)
+    controller.handle(.search)
+    controller.cancelNumberedSelection()
+    #expect(controller.mode == .search)
+    #expect(ui.searchVisible)
+}
+
 @Test @MainActor func idleNumberSelectionExitsAndClearsThePageWithoutFocusing() async throws {
     let windows = FakeWindows()
     let ui = FakePresentation()

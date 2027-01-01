@@ -222,8 +222,14 @@ public final class CommandCoordinator {
         screenHistory.removeAll()
     }
 
+    /// A numbered page is a snapshot. Never reuse its numbers on a different desktop.
+    public func cancelNumberedSelection() {
+        if mode == .quickSwitch { transition(to: .normal) }
+    }
+
     /// The window service confirmed destruction or termination of the owning application.
     public func windowClosed(_ id: UUID) {
+        if page.contains(where: { $0.id == id }) { cancelNumberedSelection() }
         screenHistory.removeValue(forKey: id)
         undoHistory.remove(id)
         if openRun?.window == id { openRun = nil }

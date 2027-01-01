@@ -23,6 +23,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CommandPresenting {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         installMenu()
+        NSWorkspace.shared.notificationCenter.addObserver(self, selector: #selector(activeSpaceChanged),
+            name: NSWorkspace.activeSpaceDidChangeNotification, object: nil)
         service.showsTmuxPaneNumbers = settingsStore.showsTmuxPaneNumbers
         settingsStore.onTmuxPaneNumbersChange = { [weak self] in self?.service.showsTmuxPaneNumbers = $0 }
         dimming.intensity = settingsStore.dimIntensity
@@ -66,7 +68,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CommandPresenting {
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
         coordinator.resetDisplayHistory()
+        coordinator.cancelNumberedSelection()
     }
+
+    @objc private func activeSpaceChanged() { coordinator.cancelNumberedSelection() }
 
     func applicationWillTerminate(_ notification: Notification) {
         shortcuts?.stop()

@@ -146,7 +146,8 @@ Overlapping badges spread into a grid near their centers so every number remains
 readable; badges near display edges stay on screen.
 After three seconds without keyboard input, numbered selection cancels and
 normal typing resumes. Pressing Q again or another key restarts this timeout
-if numbered selection remains active.
+if numbered selection remains active. Closing a numbered window, switching
+Spaces, or changing the display layout also cancels selection.
 
 ### Marked windows
 
