@@ -1159,14 +1159,46 @@ private final class FakePresentation: CommandPresenting {
     #expect(ui.searchVisible)
 }
 
+@MainActor
+private final class NumberSelectionTimer {
+    private var deadlines: [(signal: AsyncStream<Void>.Continuation, task: Task<Void, Never>)] = []
+
+    var isEmpty: Bool { deadlines.isEmpty }
+
+    func schedule(_ delay: Duration, _ dismiss: @escaping @MainActor () -> Void) -> Task<Void, Never> {
+        #expect(delay == .seconds(3))
+        let (stream, signal) = AsyncStream<Void>.makeStream()
+        let task = Task { @MainActor in
+            var iterator = stream.makeAsyncIterator()
+            _ = await iterator.next()
+            // Deliver even a cancelled timer, as if cancellation raced with waking up.
+            dismiss()
+        }
+        deadlines.append((signal, task))
+        return task
+    }
+
+    func fireNext(cancelled: Bool) async throws {
+        let deadline = try #require(deadlines.first)
+        deadlines.removeFirst()
+        #expect(deadline.task.isCancelled == cancelled)
+        deadline.signal.finish()
+        await deadline.task.value
+    }
+}
+
 @Test @MainActor func idleNumberSelectionExitsAndClearsThePageWithoutFocusing() async throws {
     let windows = FakeWindows()
     let ui = FakePresentation()
     let controller = CommandCoordinator(windows: windows, presentation: ui)
+    let timer = NumberSelectionTimer()
+    controller.scheduleDismissal = timer.schedule
     controller.handle(.enter)
     controller.handle(.quickSwitch)
     controller.handle(.quickSwitch)
-    try await Task.sleep(for: .milliseconds(3300))
+    try await timer.fireNext(cancelled: true)
+    #expect(controller.mode == .quickSwitch)
+    try await timer.fireNext(cancelled: false)
     #expect(controller.mode == .normal)
     #expect(ui.modes.last == .normal)
     #expect(ui.guides.isEmpty && windows.focused.isEmpty)
@@ -1176,6 +1208,8 @@ private final class FakePresentation: CommandPresenting {
     controller.handle(.quickSwitch)
     #expect(ui.guides.first?.id == windows.list.first?.id)
     controller.handle(.escape)
+    try await timer.fireNext(cancelled: true)
+    #expect(timer.isEmpty)
 }
 
 @Test(arguments: ["page", "unavailableDigit", "unboundKey", "reenter"])
@@ -1183,9 +1217,10 @@ private final class FakePresentation: CommandPresenting {
     let windows = FakeWindows()
     let ui = FakePresentation()
     let controller = CommandCoordinator(windows: windows, presentation: ui)
+    let timer = NumberSelectionTimer()
+    controller.scheduleDismissal = timer.schedule
     controller.handle(.enter)
     controller.handle(.quickSwitch)
-    try await Task.sleep(for: .milliseconds(1800))
     switch input {
     case "page": controller.handle(.quickSwitch)
     case "unavailableDigit": controller.handle(.digit(0))
@@ -1195,12 +1230,13 @@ private final class FakePresentation: CommandPresenting {
         controller.handle(.enter)
         controller.handle(.quickSwitch)
     }
-    try await Task.sleep(for: .milliseconds(1600))
+    try await timer.fireNext(cancelled: true)
     #expect(controller.mode == .quickSwitch)
     #expect(!ui.guides.isEmpty)
-    try await Task.sleep(for: .milliseconds(1700))
+    try await timer.fireNext(cancelled: false)
     #expect(controller.mode == .normal)
     #expect(ui.guides.isEmpty)
+    #expect(timer.isEmpty)
 }
 
 @Test(arguments: ["search", "settings", "command", "select", "launcher"])
@@ -1208,6 +1244,8 @@ private final class FakePresentation: CommandPresenting {
     let windows = FakeWindows()
     let ui = FakePresentation()
     let controller = CommandCoordinator(windows: windows, presentation: ui)
+    let timer = NumberSelectionTimer()
+    controller.scheduleDismissal = timer.schedule
     controller.handle(.enter)
     controller.handle(.quickSwitch)
     let expected: Mode
@@ -1230,7 +1268,8 @@ private final class FakePresentation: CommandPresenting {
         expected = .command
     }
     controller.handleUnboundInput() // Activity outside numbered selection must not start a timer.
-    try await Task.sleep(for: .milliseconds(3300))
+    try await timer.fireNext(cancelled: true)
+    #expect(timer.isEmpty)
     #expect(controller.mode == expected)
     #expect(ui.guides.isEmpty)
     #expect(ui.searchVisible == (next == "search"))
@@ -1358,7 +1397,7 @@ private final class FakePresentation: CommandPresenting {
     let windows = FakeWindows()
     let ui = FakePresentation()
     var controller: CommandCoordinator? = CommandCoordinator(windows: windows, presentation: ui)
-    weak var weakController = controller
+    weak let weakController = controller
     controller?.handle(.enter)
     controller?.handle(.quickSwitch)
     controller = nil

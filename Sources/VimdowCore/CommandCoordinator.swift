@@ -36,6 +36,12 @@ public final class CommandCoordinator {
     private var openRun: StepRun?
     private var pendingKey: SequenceKey?
     private var quickSwitchDismissal: Task<Void, Never>?
+    var scheduleDismissal: @MainActor (Duration, @escaping @MainActor () -> Void) -> Task<Void, Never> = { delay, dismiss in
+        Task { @MainActor in
+            do { try await Task.sleep(for: delay) } catch { return }
+            dismiss()
+        }
+    }
     private let preferences: () -> WindowPreferences
     private let windows: any WindowControlling
     private let presentation: any CommandPresenting
@@ -110,8 +116,7 @@ public final class CommandCoordinator {
     public func recordInput() {
         guard mode == .quickSwitch else { return }
         quickSwitchDismissal?.cancel()
-        quickSwitchDismissal = Task { @MainActor [weak self] in
-            do { try await Task.sleep(for: .seconds(3)) } catch { return }
+        quickSwitchDismissal = scheduleDismissal(.seconds(3)) { [weak self] in
             guard !Task.isCancelled, let self, self.mode == .quickSwitch else { return }
             self.transition(to: .normal)
         }
