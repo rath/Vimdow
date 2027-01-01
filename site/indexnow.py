@@ -51,7 +51,7 @@ def main() -> int:
             status = response.status
     except urllib.error.HTTPError as error:
         status = error.code
-    except (urllib.error.URLError, TimeoutError, socket.timeout) as error:
+    except (urllib.error.URLError, ConnectionError, TimeoutError, socket.timeout) as error:
         reason = error.reason if isinstance(error, urllib.error.URLError) else str(error)
         print(f"::warning::IndexNow was unreachable ({reason}); the engines will still crawl the sitemap")
         return 0

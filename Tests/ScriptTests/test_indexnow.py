@@ -27,7 +27,18 @@ class IndexNowTests(unittest.TestCase):
             def log_message(self, *args):
                 pass
 
-        server = http.server.HTTPServer(("127.0.0.1", 0), SlowResponse)
+        self.assert_transient_response(SlowResponse, response_timeout=0.02)
+
+    def test_connection_closed_before_response_headers_is_a_transient_failure(self):
+        class Disconnect(http.server.BaseHTTPRequestHandler):
+            def do_POST(self):
+                self.rfile.read(int(self.headers["Content-Length"]))
+                self.close_connection = True
+
+        self.assert_transient_response(Disconnect, response_timeout=2)
+
+    def assert_transient_response(self, handler, response_timeout):
+        server = http.server.HTTPServer(("127.0.0.1", 0), handler)
         worker = threading.Thread(target=server.handle_request, daemon=True)
         worker.start()
         original_open = indexnow.urllib.request.urlopen
@@ -36,7 +47,7 @@ class IndexNowTests(unittest.TestCase):
             with patch.object(indexnow, "ENDPOINT", f"http://127.0.0.1:{server.server_port}/"), \
                     patch.object(indexnow.sys, "argv", ["indexnow.py"]), \
                     patch.object(indexnow.urllib.request, "urlopen",
-                                 side_effect=lambda request, timeout: original_open(request, timeout=0.02)), \
+                                 side_effect=lambda request, timeout: original_open(request, timeout=response_timeout)), \
                     contextlib.redirect_stdout(output):
                 self.assertEqual(indexnow.main(), 0)
             self.assertIn("::warning::IndexNow was unreachable", output.getvalue())
