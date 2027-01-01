@@ -4,6 +4,18 @@ import Testing
 private let tmuxClient = TmuxClient(pid: 30, tty: "/dev/ttys001", pane: "%12", focused: true)
 private let tmuxTarget = TmuxPaneTarget(executable: "/usr/local/bin/tmux", client: tmuxClient, targetsPane: true)
 
+@Test func cancelledTmuxLookupDoesNotStartAnotherCommand() async {
+    let (gate, signal) = AsyncStream<Void>.makeStream()
+    let lookup = Task {
+        for await _ in gate {}
+        return TmuxLocalCommand.run("/bin/echo", ["stale"])
+    }
+    lookup.cancel()
+    signal.finish()
+    #expect(await lookup.value == nil)
+    #expect(TmuxLocalCommand.run("/bin/echo", ["current"]) == "current\n")
+}
+
 @Test func tmuxParsingRequiresAttachedClientAndFocusReporting() {
     let clients = TmuxClient.parse("""
     30\t/dev/ttys001\t%12\tattached,focused,UTF-8\t256,focus,RGB

@@ -90,42 +90,36 @@ final class TmuxPaneDisplay {
 }
 
 enum TmuxLocalCommand {
+    // Keep the caller's cancellation state while running process I/O off the main actor.
+    @concurrent
     static func resolve(terminalPID: Int32) async -> TmuxPaneTarget? {
-        await Task.detached(priority: .userInitiated) {
-            let paths = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux"]
-                + (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map { "\($0)/tmux" }
-            guard let executable = paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }),
-                  run(executable, ["show-options", "-s", "-v", "focus-events"])?.trimmingCharacters(in: .whitespacesAndNewlines) == "on",
-                  let commands = run(executable, ["list-commands"]),
-                  let syntax = commands.split(separator: "\n").first(where: { $0.hasPrefix("display-panes ") }),
-                  syntax.contains("target-pane") || syntax.contains("target-client"),
-                  let processes = run("/bin/ps", ["-axo", "pid=,ppid="]),
-                  let output = run(executable, ["list-clients", "-F", TmuxClient.format]) else { return nil }
-            var parents: [Int32: Int32] = [:]
-            for line in processes.split(separator: "\n") {
-                let fields = line.split(whereSeparator: \.isWhitespace)
-                if fields.count == 2, let pid = Int32(fields[0]), let parent = Int32(fields[1]) { parents[pid] = parent }
-            }
-            guard let client = TmuxClient.select(from: TmuxClient.parse(output), terminalPID: terminalPID, parents: parents) else {
-                return nil
-            }
-            return TmuxPaneTarget(executable: executable, client: client, targetsPane: syntax.contains("target-pane"))
-        }.value
+        let paths = ["/opt/homebrew/bin/tmux", "/usr/local/bin/tmux"]
+            + (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":").map { "\($0)/tmux" }
+        guard !Task.isCancelled,
+              let executable = paths.first(where: { FileManager.default.isExecutableFile(atPath: $0) }),
+              run(executable, ["show-options", "-s", "-v", "focus-events"])?.trimmingCharacters(in: .whitespacesAndNewlines) == "on",
+              let commands = run(executable, ["list-commands"]),
+              let syntax = commands.split(separator: "\n").first(where: { $0.hasPrefix("display-panes ") }),
+              syntax.contains("target-pane") || syntax.contains("target-client"),
+              let processes = run("/bin/ps", ["-axo", "pid=,ppid="]),
+              let output = run(executable, ["list-clients", "-F", TmuxClient.format]) else { return nil }
+        var parents: [Int32: Int32] = [:]
+        for line in processes.split(separator: "\n") {
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            if fields.count == 2, let pid = Int32(fields[0]), let parent = Int32(fields[1]) { parents[pid] = parent }
+        }
+        guard let client = TmuxClient.select(from: TmuxClient.parse(output), terminalPID: terminalPID, parents: parents) else {
+            return nil
+        }
+        return TmuxPaneTarget(executable: executable, client: client, targetsPane: syntax.contains("target-pane"))
     }
 
+    @concurrent
     static func display(_ target: TmuxPaneTarget) async {
-        let worker = Task.detached(priority: .userInitiated) {
-            // Recheck the client after discovery; switching tabs can change the active pane.
-            guard !Task.isCancelled,
-                  let output = run(target.executable, ["list-clients", "-F", TmuxClient.format]),
-                  TmuxClient.parse(output).contains(target.client), !Task.isCancelled else { return }
-            _ = run(target.executable, target.arguments)
-        }
-        await withTaskCancellationHandler {
-            await worker.value
-        } onCancel: {
-            worker.cancel()
-        }
+        // Recheck the client after discovery; switching tabs can change the active pane.
+        guard let output = run(target.executable, ["list-clients", "-F", TmuxClient.format]),
+              TmuxClient.parse(output).contains(target.client) else { return }
+        _ = run(target.executable, target.arguments)
     }
 
     /// Runs outside the main actor. Bound failures so absent/unresponsive tmux cannot stall switching.
@@ -141,6 +135,7 @@ enum TmuxLocalCommand {
         process.standardOutput = pipe
         process.standardError = FileHandle.nullDevice
         process.standardInput = FileHandle.nullDevice
+        guard !Task.isCancelled else { return nil }
         do { try process.run() } catch { return nil }
         let timeout = DispatchWorkItem {
             if process.isRunning { kill(process.processIdentifier, SIGKILL) }
