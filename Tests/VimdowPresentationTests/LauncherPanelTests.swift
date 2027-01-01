@@ -63,6 +63,21 @@ extension SearchPanelTests {
         #expect(completions.isEmpty)
     }
 
+    @Test func launcherRefreshSkipsHiddenPanelsAndReloadsOnShow() {
+        var queries: [String] = []
+        let panel = makeLauncher(queries: { queries.append($0) }, completions: { _ in })
+        defer { panel.hide() }
+        panel.reloadResults()
+        #expect(queries.isEmpty)
+        panel.show()
+        #expect(queries == [""])
+        panel.hide()
+        panel.reloadResults()
+        #expect(queries == [""])
+        panel.show()
+        #expect(queries == ["", ""])
+    }
+
     @Test func launcherCatalogRefreshPreservesTheSelectedItemWhenRowsMove() throws {
         var items = Array(Self.items.prefix(2))
         var completions: [LauncherItem?] = []

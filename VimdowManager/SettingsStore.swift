@@ -4,6 +4,7 @@ import VimdowCore
 @MainActor
 final class SettingsStore {
     private let defaults: UserDefaults
+    private var cachedLauncherHistory: (data: Data, history: LauncherHistory)?
     private(set) var launcherHistoryGeneration = UUID()
     var onDisplayBehaviorChange: (() -> Void)?
     var onTmuxPaneNumbersChange: ((Bool) -> Void)?
@@ -44,14 +45,18 @@ final class SettingsStore {
 
     /// Queries and the launcher items chosen for them. Unreadable data counts as empty.
     var launcherHistory: LauncherHistory {
-        guard let data = defaults.data(forKey: "launcherHistory"),
-              let history = try? JSONDecoder().decode(LauncherHistory.self, from: data) else { return LauncherHistory() }
+        guard let data = defaults.data(forKey: "launcherHistory") else { return LauncherHistory() }
+        // Ranking runs on every edit. Decode and normalize only when the stored bytes change.
+        if let cachedLauncherHistory, cachedLauncherHistory.data == data { return cachedLauncherHistory.history }
+        let history = (try? JSONDecoder().decode(LauncherHistory.self, from: data)) ?? LauncherHistory()
+        cachedLauncherHistory = (data, history)
         return history
     }
 
     func setLauncherHistory(_ history: LauncherHistory) {
         guard let data = try? JSONEncoder().encode(history) else { return }
         defaults.set(data, forKey: "launcherHistory")
+        cachedLauncherHistory = (data, history)
     }
 
     func setShowsTmuxPaneNumbers(_ enabled: Bool) {
@@ -93,6 +98,7 @@ final class SettingsStore {
 
     func restoreDefaults() {
         launcherHistoryGeneration = UUID()
+        cachedLauncherHistory = nil
         let previous = preferences.displayBehavior
         let tmuxWasEnabled = showsTmuxPaneNumbers
         let dimWasEnabled = dimsOtherWindows

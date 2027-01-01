@@ -117,6 +117,7 @@ final class LauncherPanel: NSPanel, NSWindowDelegate, NSTextFieldDelegate {
     /// Catalog updates keep the selected item, even when its row changes. A new
     /// query or a removed selection starts at the best remaining match.
     func reloadResults(preservingSelection: Bool = true) {
+        guard isPresenting else { return }
         let selectedID = preservingSelection && results.indices.contains(selectedIndex)
             ? results[selectedIndex].id : nil
         results = Array((resultsProvider?(query) ?? []).prefix(Self.maxResults))
