@@ -99,8 +99,8 @@ public enum WindowSelection {
         let start = windows.firstIndex(where: { $0.id == current })
         let repetitions = max(1, count)
         guard let query else {
-            guard let start else { return direction > 0 ? 0 : windows.count - 1 }
             let distance = min(repetitions, windows.count)
+            guard let start else { return direction > 0 ? distance - 1 : windows.count - distance }
             return min(windows.count - 1, max(0, start + direction * distance))
         }
         let origin = start ?? (direction > 0 ? windows.count - 1 : 0)

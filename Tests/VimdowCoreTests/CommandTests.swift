@@ -155,6 +155,18 @@ import Testing
     #expect(WindowSelection.index(in: list, current: nil, step: 1, query: "missing") == nil)
 }
 
+@Test func countedFocusStartsAtTheNearestEndWithoutACurrentWindow() {
+    let list = (0..<3).map { WindowInfo(id: UUID(), name: "App \($0)", frame: .zero) }
+    for current in [nil, UUID()] {
+        #expect(WindowSelection.index(in: list, current: current, step: 1) == 0)
+        #expect(WindowSelection.index(in: list, current: current, step: -1) == 2)
+        #expect(WindowSelection.index(in: list, current: current, step: 1, count: 2) == 1)
+        #expect(WindowSelection.index(in: list, current: current, step: -1, count: 2) == 1)
+        #expect(WindowSelection.index(in: list, current: current, step: 1, count: .max) == 2)
+        #expect(WindowSelection.index(in: list, current: current, step: -1, count: .max) == 0)
+    }
+}
+
 @Test @MainActor func displayRoundTripRestoresEachDisplaysLatestFrame() {
     let windows = FakeWindows()
     windows.screens.append(CGRect(x: -1440, y: -300, width: 1440, height: 900))
