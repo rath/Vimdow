@@ -1,6 +1,6 @@
 name: VimdowManager
 options:
-  minimumXcodeGenVersion: "2.46.0"
+  minimumXcodeGenVersion: "2.49.1"
   projectFormat: xcode15_0
   defaultConfig: Release
   developmentLanguage: en
