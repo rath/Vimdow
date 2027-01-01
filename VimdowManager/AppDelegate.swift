@@ -134,7 +134,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CommandPresenting {
 
     private func showPermissionAlert() {
         guard permissionAlert == nil else { return }
-        logger.notice("Accessibility permission missing for \(Bundle.main.bundleURL.path, privacy: .public), PID \(ProcessInfo.processInfo.processIdentifier)")
+        logger.notice("Accessibility permission missing for PID \(ProcessInfo.processInfo.processIdentifier)")
         // Explicit checks and a Retry button avoid terminating the app or repeatedly prompting macOS.
         let alert = NSAlert()
         permissionAlert = alert

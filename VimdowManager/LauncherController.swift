@@ -80,7 +80,8 @@ final class LauncherController {
                     complete(selection, item: item, succeeded: true)
                 } catch {
                     complete(selection, item: item, succeeded: false)
-                    logger.error("Could not open \(item.id, privacy: .public): \(error.localizedDescription, privacy: .public)")
+                    // Paths and localized errors can both reveal the selected application.
+                    logger.error("Could not open application (error \((error as NSError).code))")
                     NSSound.beep()
                 }
             }
@@ -88,7 +89,7 @@ final class LauncherController {
             let opened = URL(string: "x-apple.systempreferences:\(item.id)").map(openSettings) ?? false
             complete(selection, item: item, succeeded: opened)
             if !opened {
-                logger.error("Could not open settings pane \(item.id, privacy: .public)")
+                logger.error("Could not open System Settings pane")
                 NSSound.beep()
             }
         }
