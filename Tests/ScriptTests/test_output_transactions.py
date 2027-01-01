@@ -26,8 +26,16 @@ def fail_at(stage):
         sys.exit(23)
 
 if name == "git":
-    if args[:1] == ["rev-parse"]:
+    if args[0] == "status":
+        fail_at("status")
+    elif args[0] == "rev-parse":
+        if args[-1] == "HEAD":
+            print("changed" if pathlib.Path("changed").exists() else "original")
+            sys.exit(0)
         sys.exit(1)
+    elif args[0] == "tag":
+        fail_at("tag")
+        pathlib.Path("tagged").write_text(" ".join(args))
 elif name == "security":
     print('1) 0000000000000000000000000000000000000000 "Developer ID Application: Fixture (AAAAAAAAAA)"')
 elif name == "xcodebuild":
@@ -44,6 +52,13 @@ elif name == "xcodebuild":
         }))
 elif name == "lipo":
     print("x86_64 arm64")
+elif name == "file":
+    fail_at("file")
+    print("Mach-O universal binary" if args[-1].endswith("/Vimdow") else "data")
+elif name == "otool":
+    fail_at("otool")
+    path = "/tmp/development" if failure == "rpath" else "@executable_path/../Frameworks"
+    print(f"         path {path} (offset 12)")
 elif name == "codesign" and "-dvv" in args:
     print("Authority=Developer ID Application: Fixture\nCodeDirectory flags=runtime", file=sys.stderr)
 elif name == "xcrun":
@@ -55,6 +70,8 @@ elif name == "xcrun":
 elif name == "ditto":
     if pathlib.Path(args[-1]).name == "Vimdow.zip":
         fail_at("zip")
+        if failure == "head":
+            pathlib.Path("changed").touch()
     pathlib.Path(args[-1]).write_text("complete zip")
 elif name == "curl":
     fail_at("download")
@@ -78,7 +95,7 @@ class OutputTransactionTests(unittest.TestCase):
         self.root = Path(self.temporary.name)
         self.bin = self.root / "bin"
         self.bin.mkdir()
-        for name in ["git", "security", "xcodebuild", "lipo", "codesign", "xcrun", "spctl",
+        for name in ["git", "security", "xcodebuild", "lipo", "file", "otool", "codesign", "xcrun", "spctl",
                      "ditto", "curl", "pyftsubset", "mv"]:
             executable = self.bin / name
             executable.write_text(f"#!{sys.executable}\n" + STUB)
@@ -100,17 +117,28 @@ class OutputTransactionTests(unittest.TestCase):
         output = self.root / "build/release"
         output.mkdir(parents=True)
         archive = output / "Vimdow.zip"
-        archive.write_bytes(b"previous release")
-        for failure in ["archive", "export", "notary", "staple", "zip", "publish"]:
+        for failure in ["status", "archive", "export", "file", "otool", "rpath", "notary", "staple",
+                        "zip", "publish", "tag", "head"]:
             with self.subTest(failure=failure):
+                archive.write_bytes(b"previous release")
+                (self.root / "tagged").unlink(missing_ok=True)
                 result = self.run_script("release.sh", failure)
                 self.assertNotEqual(result.returncode, 0, result.stdout)
                 self.assertEqual(archive.read_bytes(), b"previous release", result.stderr)
+                self.assertFalse((self.root / "tagged").exists())
                 self.assertEqual(list((self.root / "build").glob(".release*")), [])
+        (self.root / "changed").unlink(missing_ok=True)
         result = self.run_script("release.sh")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(archive.read_text(), "complete zip")
+        self.assertIn("original", (self.root / "tagged").read_text().split())
         self.assertIn("Built build/release/Vimdow.zip", result.stdout)
+
+    def test_failed_tag_leaves_no_first_release(self):
+        result = self.run_script("release.sh", "tag")
+        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertFalse((self.root / "build/release").exists())
+        self.assertEqual(list((self.root / "build").glob(".release*")), [])
 
     def test_font_failures_preserve_every_previous_asset(self):
         output = self.root / "site/static/fonts"

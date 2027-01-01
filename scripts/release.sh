@@ -28,14 +28,18 @@ setting() {
   sed -n "s/^ *$1: \"\(.*\)\"\$/\1/p" project.yml
 }
 
+require_clean_tree() {
+  local changes
+  changes="$(git status --porcelain)"
+  [[ -z "$changes" ]] || fail "The working tree has changes. Release from a clean, committed HEAD."
+}
+
 cd "$REPO_ROOT"
 
 if (($# > 1)); then
   fail "Usage: scripts/release.sh [patch|minor|major|X.Y.Z]"
 fi
-if [[ -n "$(git status --porcelain)" ]]; then
-  fail "The working tree has changes. Release from a clean, committed HEAD."
-fi
+require_clean_tree
 
 version="$(setting MARKETING_VERSION)"
 build="$(setting CURRENT_PROJECT_VERSION)"
@@ -64,8 +68,9 @@ if [[ -n "$bump" ]]; then
 fi
 
 readonly TAG="v$version"
+release_commit="$(git rev-parse --verify HEAD)"
 if tagged="$(git rev-parse -q --verify "refs/tags/$TAG^{commit}")" \
-  && { [[ -n "$bump" ]] || [[ "$tagged" != "$(git rev-parse HEAD)" ]]; }; then
+  && { [[ -n "$bump" ]] || [[ "$tagged" != "$release_commit" ]]; }; then
   fail "$TAG already exists. Pass patch, minor, or major to release a new version."
 fi
 
@@ -81,10 +86,20 @@ readonly LOCK="$REPO_ROOT/build/.release.lock"
 mkdir "$LOCK" 2>/dev/null || fail "Another release is in progress ($LOCK)."
 stage=""
 bumped=false
+publishing=false
 cleanup() {
   local status=$?
   trap - EXIT
   if [[ -n "$stage" ]]; then
+    # Publication includes tagging. Move the new build aside before restoring
+    # the previous one if the tag fails or the script is interrupted.
+    if [[ "$publishing" == true && ! -e "$OUT" && -e "$DESTINATION" ]]; then
+      if ! mv "$DESTINATION" "$OUT"; then
+        echo "Could not roll back $DESTINATION. Inspect $stage before retrying." >&2
+        rmdir "$LOCK"
+        exit 1
+      fi
+    fi
     if [[ -e "$stage/previous" && ! -e "$DESTINATION" ]]; then
       if ! mv "$stage/previous" "$DESTINATION"; then
         echo "Restore the previous release from $stage/previous." >&2
@@ -112,6 +127,7 @@ if [[ -n "$bump" ]]; then
     -m "- Set MARKETING_VERSION to $version and CURRENT_PROJECT_VERSION to $build" \
     -- project.yml
   bumped=true
+  release_commit="$(git rev-parse --verify HEAD)"
 fi
 
 ./scripts/setup.sh
@@ -162,11 +178,14 @@ fi
 # A load command path that exists only on this Mac makes Gatekeeper report the
 # notarized app as unverifiable malware on a user's machine, so only @-relative
 # and system rpaths may ship. See Apple TN3178, "Dangling Load Command Paths".
-while IFS= read -r binary; do
-  rpaths="$(otool -l "$binary" | sed -n 's/^ *path \(.*\) (offset [0-9]*)$/\1/p' \
-    | grep -Ev '^(@|/usr/lib/|/System/)' || true)"
+# Keep each inspection failure visible to set -e and pipefail.
+find "$APP" -type f -print0 > "$stage/bundle-files"
+while IFS= read -r -d '' binary; do
+  kind="$(file -E -b "$binary")"
+  [[ "$kind" == *Mach-O* ]] || continue
+  rpaths="$(otool -l "$binary" | awk '$1 == "path" && $2 !~ /^(@|\/usr\/lib\/|\/System\/)/')"
   [[ -z "$rpaths" ]] || fail "Build-machine rpath in $binary: $rpaths"
-done < <(find "$APP" -type f -exec sh -c 'file -b "$1" | grep -q Mach-O' _ {} \; -print)
+done < "$stage/bundle-files"
 codesign --verify --deep --strict "$APP"
 signature="$(codesign -dvv "$APP" 2>&1)"
 if ! grep -q '^Authority=Developer ID Application: ' <<<"$signature" \
@@ -192,13 +211,17 @@ spctl --assess --type execute "$APP"
 
 ditto -c -k --sequesterRsrc --keepParent "$APP" "$ZIP"
 checksum="$(shasum -a 256 "$ZIP" | cut -d ' ' -f 1)"
+require_clean_tree
+[[ "$(git rev-parse --verify HEAD)" == "$release_commit" ]] || fail "HEAD changed during the build."
 if [[ -e "$DESTINATION" ]]; then
   mv "$DESTINATION" "$stage/previous"
 fi
+publishing=true
 mv "$OUT" "$DESTINATION"
 if [[ -z "${tagged:-}" ]]; then
-  git tag -a "$TAG" -m "Vimdow $version"
+  git tag -a "$TAG" -m "Vimdow $version" "$release_commit"
 fi
+publishing=false
 
 cat <<DONE
 
