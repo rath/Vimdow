@@ -512,6 +512,36 @@ import Testing
     #expect(windows.list[0].frame == dragged)
 }
 
+@Test @MainActor func draggingBetweenIdenticalStepsStartsANewUndoChange() {
+    let windows = FakeWindows()
+    let original = windows.list[0]
+    let controller = CommandCoordinator(windows: windows, presentation: FakePresentation())
+    controller.handle(.enter)
+    controller.handle(.move(.right))
+    let dragged = original.frame.offsetBy(dx: 200, dy: 75)
+    windows.list[0] = WindowInfo(id: original.id, name: original.name, frame: dragged)
+    controller.handle(.move(.right))
+    controller.handle(.move(.right))
+    controller.handle(.undo)
+    #expect(windows.list[0].frame == dragged)
+    controller.handle(.undo)
+    #expect(windows.list[0].frame == original.frame)
+}
+
+@Test @MainActor func repeatedStepsUseTheFrameAcceptedByTheApplication() {
+    let windows = FakeWindows()
+    let original = windows.list[0].frame
+    windows.constrain = { $0.offsetBy(dx: -2, dy: 0) }
+    let controller = CommandCoordinator(windows: windows, presentation: FakePresentation())
+    controller.handle(.enter)
+    controller.handle(.move(.right))
+    controller.handle(.move(.right))
+    #expect(windows.list[0].frame == original.offsetBy(dx: 36, dy: 0))
+    windows.constrain = nil
+    controller.handle(.undo)
+    #expect(windows.list[0].frame == original)
+}
+
 @Test @MainActor func constrainedNoOpPreservesUndoAndRedo() {
     let windows = FakeWindows()
     let controller = CommandCoordinator(windows: windows, presentation: FakePresentation())

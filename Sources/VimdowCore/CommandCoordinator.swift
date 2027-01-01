@@ -8,6 +8,7 @@ public final class CommandCoordinator {
         let direction: Direction
         let anchor: ResizeAnchor?
         let start: CGRect
+        var expectedFrame: CGRect
         var recorded = false
 
         init(window: UUID, direction: Direction, anchor: ResizeAnchor?, start: CGRect) {
@@ -15,6 +16,7 @@ public final class CommandCoordinator {
             self.direction = direction
             self.anchor = anchor
             self.start = start
+            expectedFrame = start
         }
     }
 
@@ -266,7 +268,7 @@ public final class CommandCoordinator {
         let from: CGRect
         let run: StepRun
         if !counted, let existing = openRun, existing.window == window.id,
-           existing.direction == direction, existing.anchor == anchor {
+           existing.direction == direction, existing.anchor == anchor, existing.expectedFrame == window.frame {
             from = window.frame
             run = existing
         } else {
@@ -280,7 +282,11 @@ public final class CommandCoordinator {
         if anchor != nil, settings.resizeStopsAtDisplayEdges, let display = usableDisplay(around: from) {
             target = WindowGeometry.limitGrowth(from: from, to: target, within: display)
         }
+        // A glide reports its target until it lands. Afterwards an app may have
+        // constrained the frame, and a later external move must start a new run.
+        run.expectedFrame = target
         try windows.setFrame(target, of: window.id, animated: settings.animatesSteps, anchor: anchor) { [weak self] change in
+            run.expectedFrame = change.frame
             guard let self, !run.recorded else { return }
             if change.frame == run.start {
                 if openRun === run { openRun = nil }
