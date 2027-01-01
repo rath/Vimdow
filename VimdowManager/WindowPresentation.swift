@@ -143,11 +143,14 @@ enum GuideLayout {
     static let side: CGFloat = 160
     static let gap: CGFloat = 12
 
-    static func frames(for targets: [CGRect], screens: [CGRect]) -> [CGRect] {
+    static func frames(for targets: [CGRect], screens: [CGRect], visibleFrames: [CGRect]? = nil) -> [CGRect] {
+        // Assign by full display area, then keep each badge clear of the menu bar and Dock.
+        let usable = visibleFrames ?? screens
+        precondition(usable.count == screens.count)
         var result = targets.map { CGRect(x: $0.midX - side / 2, y: $0.midY - side / 2,
                                           width: side, height: side) }
         let assignments = targets.map { WindowGeometry.screenIndex(for: $0, screens: screens) }
-        for (screenIndex, screen) in screens.enumerated() {
+        for (screenIndex, screen) in usable.enumerated() {
             var groups = targets.indices.filter { assignments[$0] == screenIndex }.map { [$0] }
             // Each pass merges at least two groups, so this terminates in at most n passes.
             while !groups.isEmpty {
@@ -260,10 +263,11 @@ final class GuideWindows {
 
     func show(_ targets: [WindowInfo]) {
         hide()
-        guard let primary = NSScreen.screens.first else { return }
+        let screens = NSScreen.screens
+        guard let primary = screens.first else { return }
         let frames = GuideLayout.frames(for: targets.map {
             WindowGeometry.appKitFrame(from: $0.frame, primaryHeight: primary.frame.height)
-        }, screens: NSScreen.screens.map(\.visibleFrame))
+        }, screens: screens.map(\.frame), visibleFrames: screens.map(\.visibleFrame))
         for (index, frame) in frames.enumerated() {
             let panel = GuidePanel(contentRect: frame, styleMask: [.borderless, .nonactivatingPanel],
                                 backing: .buffered, defer: false)

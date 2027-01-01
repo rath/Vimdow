@@ -76,6 +76,15 @@ struct GuideLayoutTests {
         #expect(frames[2].maxY == above.maxY)
     }
 
+    @Test func aDockChangesBadgeBoundsWithoutChangingTheAssignedDisplay() {
+        let right = screen.offsetBy(dx: screen.width, dy: 0)
+        let visible = CGRect(x: 0, y: 90, width: 1920, height: 965)
+        let frames = GuideLayout.frames(for: [target(1910, 150)], screens: [screen, right],
+                                        visibleFrames: [visible, right])
+        #expect(visible.contains(frames[0]))
+        #expect(frames[0].minY == visible.minY)
+    }
+
     @Test func narrowDisplayUsesATallerGrid() {
         let portrait = CGRect(x: -400, y: 0, width: 400, height: 1000)
         let frames = GuideLayout.frames(for: Array(repeating: target(-200, 500), count: 9),

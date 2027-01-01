@@ -110,10 +110,12 @@ import Testing
     let frame = CGRect(x: -1400, y: -250, width: 400, height: 300)
     func limited(_ direction: Direction, _ anchor: ResizeAnchor, count: Int = 10, from start: CGRect = frame) -> CGRect {
         let resized = WindowGeometry.apply(direction, to: start, count: count, anchor: anchor)
-        return WindowGeometry.limitGrowth(from: start, to: resized, within: display)
+        return WindowGeometry.limitGrowth(from: start, to: resized, within: display, anchor: anchor)
     }
     #expect(limited(.left, .bottomRight) == CGRect(x: -1440, y: -250, width: 440, height: 300))
     #expect(limited(.up, .bottomRight) == CGRect(x: -1400, y: -300, width: 400, height: 350))
+    #expect(limited(.left, .bottomRight, count: .max) == limited(.left, .bottomRight))
+    #expect(limited(.up, .bottomRight, count: .max) == limited(.up, .bottomRight))
     #expect(limited(.right, .topLeft, count: 100) == CGRect(x: -1400, y: -250, width: 1400, height: 300))
     #expect(limited(.down, .topLeft, count: 100) == CGRect(x: -1400, y: -250, width: 400, height: 825))
     // Growth that stays inside the display and shrinking are unchanged.
@@ -311,6 +313,22 @@ import Testing
     controller.handle(.digit(9))
     controller.handle(.resize(.left, .bottomRight))
     #expect(windows.frames.last == CGRect(x: 1740, y: 100, width: 660, height: 300))
+}
+
+@Test @MainActor func dockDoesNotChangeWhichDisplayOwnsAStraddlingWindow() {
+    let windows = FakeWindows()
+    windows.screens.append(CGRect(x: 1920, y: 0, width: 1920, height: 1080))
+    windows.visibleScreens.append(CGRect(x: 1920, y: 25, width: 1920, height: 1055))
+    // 210 points on the first display, 190 on the second. The Dock on the
+    // first display reverses the comparison if excluded before measuring.
+    let frame = CGRect(x: 1710, y: 780, width: 400, height: 300)
+    windows.list[0] = WindowInfo(id: UUID(), name: "Finder", frame: frame)
+    let controller = CommandCoordinator(windows: windows, presentation: FakePresentation())
+    controller.handle(.enter)
+    controller.handle(.resize(.right, .topLeft))
+    #expect(windows.list[0].frame == frame)
+    controller.handle(.place(.fill))
+    #expect(windows.list[0].frame == windows.visibleScreens[0])
 }
 
 @Test @MainActor func stepsGlideUnlessTurnedOffAndDisplayMovesJump() {

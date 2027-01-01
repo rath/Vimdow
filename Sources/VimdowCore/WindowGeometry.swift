@@ -23,9 +23,15 @@ public enum WindowGeometry {
 
     /// Stops edges that a resize moves outward at `bounds`. Edges already
     /// outside `bounds` stay put, and edges moving inward are unaffected.
-    public static func limitGrowth(from frame: CGRect, to resized: CGRect, within bounds: CGRect) -> CGRect {
+    public static func limitGrowth(from frame: CGRect, to resized: CGRect, within bounds: CGRect,
+                                   anchor: ResizeAnchor? = nil) -> CGRect {
         let minX = max(resized.minX, min(bounds.minX, frame.minX))
         let minY = max(resized.minY, min(bounds.minY, frame.minY))
+        // With a very large count, adding the requested size to the new origin
+        // can lose the fixed corner to rounding. Keep it from the original frame.
+        if anchor == .bottomRight {
+            return CGRect(x: minX, y: minY, width: frame.maxX - minX, height: frame.maxY - minY)
+        }
         let maxX = min(resized.maxX, max(bounds.maxX, frame.maxX))
         let maxY = min(resized.maxY, max(bounds.maxY, frame.maxY))
         return CGRect(x: minX, y: minY, width: maxX - minX, height: maxY - minY)

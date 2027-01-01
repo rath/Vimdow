@@ -285,8 +285,8 @@ public final class CommandCoordinator {
         let settings = preferences()
         let step = anchor == nil ? settings.moveStep : settings.resizeStep
         var target = WindowGeometry.apply(direction, to: from, count: count, anchor: anchor, step: step)
-        if anchor != nil, settings.resizeStopsAtDisplayEdges, let display = usableDisplay(around: from) {
-            target = WindowGeometry.limitGrowth(from: from, to: target, within: display)
+        if let anchor, settings.resizeStopsAtDisplayEdges, let display = usableDisplay(around: from) {
+            target = WindowGeometry.limitGrowth(from: from, to: target, within: display, anchor: anchor)
         }
         // A glide reports its target until it lands. Afterwards an app may have
         // constrained the frame, and a later external move must start a new run.
@@ -338,8 +338,12 @@ public final class CommandCoordinator {
 
     /// The area outside the menu bar and Dock of the display holding most of `frame`.
     private func usableDisplay(around frame: CGRect) -> CGRect? {
-        let displays = windows.visibleScreenFrames()
-        return WindowGeometry.screenIndex(for: frame, screens: displays).map { displays[$0] }
+        let full = windows.screenFrames()
+        let visible = windows.visibleScreenFrames()
+        // A Dock on one screen must not bias ownership toward its neighbor.
+        // If a display ID was unavailable the lists may no longer line up.
+        let bounds = full.count == visible.count ? full : visible
+        return WindowGeometry.screenIndex(for: frame, screens: bounds).map { visible[$0] }
     }
 
     /// Undoes or redoes changes to the focused window, committing the history
