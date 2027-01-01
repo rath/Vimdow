@@ -1,5 +1,63 @@
 # Changelog
 
+## 1.3.3 — 2027-01-01
+
+### Changed
+
+- Make launcher searches faster for names with repeated word prefixes, reuse
+  decoded launch history, and skip result updates while the launcher is hidden.
+- Limit repeated Accessibility timeouts from an unresponsive application during
+  a window scan so its other windows do not each add another delay.
+- Keep application paths, selected settings panes, and localized launch errors
+  out of diagnostic logs.
+
+### Fixed
+
+- Find Safari in the launcher and search System Settings panes in the preferred
+  language while retaining their English search names.
+- Learn launcher choices only after successful launches. Preserve the latest
+  successful choice when launches finish out of order, respect history resets,
+  and discard unused history counts.
+- Preserve resize anchors when applications constrain window sizes. Record
+  accepted and partially applied frames so undo remains accurate after a failed
+  move or resize. Manual window changes start a new group of repeated steps.
+- Use the display containing most of a window for placement, resize limits, and
+  numbered guides before accounting for the menu bar and Dock.
+- Finish animations with very large repeat counts and preserve the fixed
+  corner when those resizes stop at display edges.
+- Honor counted focus changes when no eligible window is focused. Exclude
+  minimized windows that share a visible window's bounds from selection.
+- Clear numbered guides when a displayed window closes, the active Space
+  changes, or the display layout changes. Remove closed windows from history
+  and clear saved display positions after display changes.
+- Focus a search result directly without first returning to the original
+  window. Discard repeat counts when starting a two-key command.
+- Prevent duplicate commands when an older custom shortcut overlaps a new
+  default. Preserve both assignments, prioritize fixed keys in command mode,
+  and prioritize custom global shortcuts over defaults.
+- Stop starting further tmux commands after a lookup has been cancelled.
+- Preserve previous release files, website output, and web fonts when a new
+  build fails. Validate release sources and binary inspections before tagging.
+- Resume the website demo from its paused position, generate social previews
+  with Python 3.9, and tolerate temporary IndexNow timeouts and disconnects.
+
+## 1.3.2 — 2026-11-12
+
+### Changed
+
+- Separate global shortcut preferences and the fixed command guide into
+  Shortcuts and Commands tabs. Group commands by task and explain modifiers
+  and multi-key sequences.
+- Check release binaries for build-machine library paths before notarization.
+
+### Fixed
+
+- Preserve undo, redo, and saved display positions while windows are hidden,
+  minimized, or moved to another Space.
+- Keep the selected launcher result selected when a background catalog refresh
+  changes result order.
+- Cancel unfinished command sequences and their repeat counts on unbound input.
+
 ## [1.3.1](https://github.com/rath/Vimdow/releases/tag/v1.3.1) — 2026-10-11
 
 ### Added
