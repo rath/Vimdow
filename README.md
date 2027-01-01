@@ -278,8 +278,11 @@ Vimdow is active, or reopen the running app from `/Applications`.
 - **Shortcuts:** customize or clear the nine global shortcuts, including
   Control–Option–D for dimming and the launcher, which has no shortcut until you
   record one. Duplicate assignments and detected system/menu conflicts are
-  rejected. If you clear the entry shortcut, reopen Vimdow from Applications
-  to reach Settings again.
+  rejected. If a new default overlaps an existing custom shortcut after an
+  upgrade, the custom shortcut takes priority. Fixed command keys take priority
+  in command mode. Both assignments stay saved until you change them.
+  If you clear the entry shortcut, reopen Vimdow from Applications to reach
+  Settings again.
 - **Commands:** browse the fixed command-mode keys, grouped into movement and
   size, placement, window switching, and session commands. Uppercase letters
   use Shift, `⌃` means Control, `⌥` means Option, and `→` separates key presses.

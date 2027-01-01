@@ -85,17 +85,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, CommandPresenting {
 
     func setMode(_ mode: Mode) {
         let conflicts = shortcuts?.setMode(mode) ?? []
-        let newConflicts = Set(conflicts).subtracting(reportedConflicts)
+        let duplicates = shortcuts?.duplicateBindings ?? []
+        let newConflicts = Set(conflicts + duplicates).subtracting(reportedConflicts)
         let shouldExitMode = !conflicts.isEmpty && (mode == .command || mode == .quickSwitch)
         guard shouldExitMode || !newConflicts.isEmpty else { return }
         reportedConflicts.formUnion(newConflicts)
         Task { @MainActor [weak self] in
             guard let self else { return }
-            if shouldExitMode { coordinator.handle(.escape) }
+            if shouldExitMode && coordinator.mode == mode { coordinator.handle(.escape) }
             guard !newConflicts.isEmpty else { return }
             let alert = NSAlert()
             alert.messageText = "Some Vimdow shortcuts are unavailable"
-            alert.informativeText = "Another app or macOS may be using: \(newConflicts.sorted().joined(separator: ", ")). Close the other Vimdow instance or choose a different shortcut in Vimdow Settings. Reopen Vimdow from Applications to reach Settings."
+            alert.informativeText = """
+            \(newConflicts.sorted().joined(separator: "\n"))
+
+            Another Vimdow command, another app, or macOS may already use these keys. Choose a different shortcut in Vimdow Settings. Reopen Vimdow from Applications to reach Settings.
+            """
             alert.runModal()
         }
     }

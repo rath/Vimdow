@@ -13,6 +13,8 @@ final class ShortcutController {
     }
 
     private(set) var bindings: [Binding] = []
+    /// Saved assignments shadowed by another Vimdow binding in the current mode.
+    private(set) var duplicateBindings: [String] = []
     var onUnboundInput: (() -> Void)?
     private var inputMonitors: [Any] = []
     private var tasks: [Task<Void, Never>] = []
@@ -73,11 +75,28 @@ final class ShortcutController {
             case .launcher: if case .launcher = binding.command { true } else { false } // The same key closes it.
             }
         }
-        let names = Set(enabled.map(\.name))
+        // A new default can overlap a shortcut saved before the command existed.
+        // KeyboardShortcuts invokes every enabled handler sharing a combination.
+        // Keep fixed modal commands first, then custom globals, then defaults.
+        duplicateBindings.removeAll()
+        var assigned: [KeyboardShortcuts.Shortcut: Binding] = [:]
+        for binding in enabled {
+            guard let shortcut = binding.name.shortcut else { continue }
+            if let previous = assigned[shortcut] {
+                let replace = previous.isGlobal && (!binding.isGlobal ||
+                    (previous.name.initialShortcut == shortcut && binding.name.initialShortcut != shortcut))
+                let skipped = replace ? previous : binding
+                duplicateBindings.append("\(skipped.title) (\(shortcut))")
+                if !replace { continue }
+            }
+            assigned[shortcut] = binding
+        }
+        let names = Set(assigned.values.map(\.name))
         KeyboardShortcuts.disable(bindings.filter { !names.contains($0.name) }.map(\.name))
-        let assigned = enabled.filter { $0.name.shortcut != nil }
-        KeyboardShortcuts.enable(assigned.map(\.name))
-        return assigned.filter { !KeyboardShortcuts.isEnabled(for: $0.name) }.compactMap { $0.name.shortcut?.description }
+        KeyboardShortcuts.enable(Array(names))
+        return assigned.compactMap { shortcut, binding in
+            KeyboardShortcuts.isEnabled(for: binding.name) ? nil : shortcut.description
+        }
     }
 
     var editableBindings: [Binding] { bindings.filter(\.isGlobal) }

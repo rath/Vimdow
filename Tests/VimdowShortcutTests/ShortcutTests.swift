@@ -144,6 +144,45 @@ struct ShortcutTests {
         if case .disallow = controller.validate(fixed, for: first.name) {} else { Issue.record("Modal duplicate accepted") }
     }
 
+    @Test(arguments: ["enter", "launcher"])
+    func savedCustomShortcutWinsOverANewDefaultWithoutOverwritingEither(_ name: String) throws {
+        let namespace = "test_\(UUID().uuidString)"
+        let saved = KeyboardShortcuts.Shortcut(.d, modifiers: [.control, .option])
+        let key = "KeyboardShortcuts_\(namespace)_\(name)"
+        UserDefaults.standard.set(String(decoding: try JSONEncoder().encode(saved), as: UTF8.self), forKey: key)
+        let controller = ShortcutController(namespace: namespace) { _ in }
+        defer { cleanUp(controller) }
+        let custom = try #require(controller.bindings.first { $0.name.rawValue == "\(namespace)_\(name)" })
+        let dim = try #require(controller.bindings.first { $0.name.rawValue == "\(namespace)_dim" })
+        for mode in [Mode.normal, .command, .quickSwitch, .normal] {
+            #expect(controller.setMode(mode).isEmpty)
+            #expect(controller.duplicateBindings == ["\(dim.title) (\(saved))"])
+            #expect(KeyboardShortcuts.isEnabled(for: custom.name))
+            #expect(!KeyboardShortcuts.isEnabled(for: dim.name))
+            #expect(custom.name.shortcut == saved && dim.name.shortcut == saved)
+        }
+        controller.setMode(.settings)
+        custom.name.shortcut = KeyboardShortcuts.Shortcut(.a, modifiers: [.control, .option, .shift])
+        #expect(controller.setMode(.normal).isEmpty)
+        #expect(controller.duplicateBindings.isEmpty)
+        #expect(KeyboardShortcuts.isEnabled(for: custom.name))
+        #expect(KeyboardShortcuts.isEnabled(for: dim.name))
+    }
+
+    @Test func fixedCommandWinsOverAnOlderGlobalAssignmentInCommandMode() throws {
+        let controller = ShortcutController(namespace: "test_\(UUID().uuidString)") { _ in }
+        defer { cleanUp(controller) }
+        let global = try #require(controller.editableBindings.first)
+        let fixed = try #require(controller.bindings.first { if case .nextScreen = $0.command { true } else { false } })
+        global.name.shortcut = fixed.name.shortcut
+        #expect(controller.setMode(.normal).isEmpty)
+        #expect(KeyboardShortcuts.isEnabled(for: global.name))
+        #expect(controller.setMode(.command).isEmpty)
+        #expect(!KeyboardShortcuts.isEnabled(for: global.name))
+        #expect(KeyboardShortcuts.isEnabled(for: fixed.name))
+        #expect(controller.duplicateBindings.count == 1)
+    }
+
     @Test func legacyMigrationPreservesDisabledValuesAndDoesNotOverwriteNewValues() throws {
         let suite = "test_\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suite))
