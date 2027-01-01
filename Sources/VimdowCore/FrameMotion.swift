@@ -63,7 +63,10 @@ public struct FrameMotion: Sendable {
         let carried = (velocity + omega * change) * elapsed
         let next = goal + (change + carried) * decay
         velocity = (velocity - omega * carried) * decay
-        if (next - goal) * (value - goal) <= 0 {
+        // At very large offsets even a whole point can be smaller than one
+        // representable step. Stop if damping can no longer advance the edge.
+        let stalled = elapsed > 0 && next == value && abs(change) * x <= goal.ulp
+        if stalled || (next - goal) * change <= 0 {
             value = goal
             velocity = 0
         } else {

@@ -933,6 +933,16 @@ private func glide(from start: CGRect, to target: CGRect, retargets: [Int: CGRec
     #expect(frames.count < 50)
 }
 
+@Test func largeCountsCannotLeaveAGlideRunningBetweenRepresentablePoints() {
+    let start = CGRect(x: 0, y: 0, width: 400, height: 300)
+    let target = WindowGeometry.apply(.right, to: start, count: 999_999_999_999_999)
+    for frequency in [60.0, 120, 240] {
+        var motion = FrameMotion(from: start, to: target, smoothTime: 0.05)
+        for _ in 0..<600 where !motion.isFinished { _ = motion.advance(by: 1 / frequency) }
+        #expect(motion.isFinished)
+    }
+}
+
 @Test func stalledOrRedirectedGlidesStillEndExactly() {
     let start = CGRect(x: 0, y: 0, width: 400, height: 300)
     let far = start.offsetBy(dx: 100, dy: 0)
