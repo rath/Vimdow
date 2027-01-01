@@ -40,6 +40,27 @@ struct ScreenWindow: Equatable, Sendable {
     let bounds: CGRect
 }
 
+/// Applies the Accessibility failure policy for one window list. A stalled app
+/// should cost one messaging timeout, even if it has many cached windows.
+struct WindowScan {
+    private var unresponsive: Set<pid_t> = []
+
+    mutating func read<Value>(from pid: pid_t, _ operation: () throws -> Value) throws -> Value? {
+        guard !unresponsive.contains(pid) else { return nil }
+        do {
+            return try operation()
+        } catch WindowFailure.permissionDenied {
+            throw WindowFailure.permissionDenied
+        } catch WindowFailure.accessibility(let code) where code == AXError.cannotComplete.rawValue {
+            unresponsive.insert(pid)
+            return nil
+        } catch {
+            // An unsupported attribute or closed window says nothing about its siblings.
+            return nil
+        }
+    }
+}
+
 /// Pure matching rules over window-list values, so tests cover them without Accessibility.
 enum FocusResolution {
     static func screenWindows(_ raw: [[String: Any]]) -> [ScreenWindow] {

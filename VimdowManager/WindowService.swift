@@ -51,20 +51,26 @@ final class WindowService: WindowControlling {
                   let frame = CGRect(dictionaryRepresentation: bounds as CFDictionary) else { continue }
             visible[pid, default: []].append(frame)
         }
-        let focused = try? focusedWindow()
+        var scan = WindowScan()
+        let focused = try NSWorkspace.shared.frontmostApplication.flatMap { running in
+            try scan.read(from: running.processIdentifier) { try focusedWindow(in: running) }
+        }
         var result: [(info: WindowInfo, pid: pid_t, index: Int)] = []
         var live: Set<UUID> = []
         for pid in visible.keys.sorted() {
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, 0.25)
-            guard let elements = try? attribute(app, kAXWindowsAttribute) as? [AXUIElement] else { continue }
+            let value = try scan.read(from: pid) { try attribute(app, kAXWindowsAttribute) }
+            guard let elements = value as? [AXUIElement] else { continue }
             let name = NSRunningApplication(processIdentifier: pid)?.localizedName ?? "Application"
             var remaining = visible[pid, default: []]
             for (index, element) in elements.enumerated() {
+                if remaining.isEmpty { break }
                 AXUIElementSetMessagingTimeout(element, 0.25)
-                guard let frame = try? frame(of: element), frame.width >= 50, frame.height >= 50,
+                guard let frame = try scan.read(from: pid, { try frame(of: element) }),
+                      frame.width >= 50, frame.height >= 50,
                       let match = remaining.firstIndex(where: { FocusResolution.matches($0, frame, tolerance: 1) }),
-                      (try? isMinimized(element)) == false else { continue }
+                      try scan.read(from: pid, { try isMinimized(element) }) == false else { continue }
                 // Minimized windows can keep the exact bounds of a visible sibling.
                 // Each WindowServer entry accounts for at most one AX window.
                 remaining.remove(at: match)
@@ -75,14 +81,8 @@ final class WindowService: WindowControlling {
         }
         // Absence from this desktop does not mean a window closed. Keep its identity
         // through minimization, hiding and Space changes so history still belongs to it.
-        for id in handles.keys where !live.contains(id) && !retainedWindows.contains(id) {
-            do {
-                _ = try isWindowAlive(id)
-            } catch WindowFailure.permissionDenied {
-                throw WindowFailure.permissionDenied
-            } catch {
-                // A timeout or unsupported attribute is not proof of closure.
-            }
+        for (id, handle) in handles where !live.contains(id) && !retainedWindows.contains(id) {
+            _ = try scan.read(from: handle.pid) { try isWindowAlive(id) }
         }
         // Permission may have been revoked during the scan. Never silently treat that as an empty desktop.
         try requirePermission()
@@ -95,8 +95,12 @@ final class WindowService: WindowControlling {
 
     func focusedWindow() throws -> WindowInfo {
         try requirePermission()
-        guard let running = NSWorkspace.shared.frontmostApplication,
-              running.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
+        guard let running = NSWorkspace.shared.frontmostApplication else { throw WindowFailure.noFocusedWindow }
+        return try focusedWindow(in: running)
+    }
+
+    private func focusedWindow(in running: NSRunningApplication) throws -> WindowInfo {
+        guard running.processIdentifier != ProcessInfo.processInfo.processIdentifier else {
             throw WindowFailure.noFocusedWindow
         }
         let app = AXUIElementCreateApplication(running.processIdentifier)

@@ -3,6 +3,37 @@ import ApplicationServices
 import Testing
 import VimdowCore
 
+@Test func aWindowScanStopsRetryingOnlyTheUnresponsiveApplication() throws {
+    var scan = WindowScan()
+    var attempts = 0
+    for _ in 0..<20 {
+        let value: Bool? = try scan.read(from: 7) {
+            attempts += 1
+            throw WindowFailure.accessibility(AXError.cannotComplete.rawValue)
+        }
+        #expect(value == nil)
+    }
+    #expect(attempts == 1)
+    let other = try scan.read(from: 8) { true }
+    #expect(other == true)
+    var next = WindowScan()
+    let retried = try next.read(from: 7) { true }
+    #expect(retried == true)
+}
+
+@Test func aWindowScanDistinguishesPerWindowErrorsFromMissingPermission() throws {
+    var scan = WindowScan()
+    for error in [WindowFailure.unavailableWindow, .unsupportedOperation] {
+        let failed: Bool? = try scan.read(from: 7) { throw error }
+        #expect(failed == nil)
+        let sibling = try scan.read(from: 7) { true }
+        #expect(sibling == true)
+    }
+    #expect(throws: WindowFailure.permissionDenied) {
+        _ = try scan.read(from: 7) { throw WindowFailure.permissionDenied }
+    }
+}
+
 // Share the serialized suite with search tests: sheets are real windows on the test Mac.
 extension SearchPanelTests {
     @Test func dimSheetsCoverEveryDisplayWithoutTakingInput() {
