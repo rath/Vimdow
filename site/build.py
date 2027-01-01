@@ -14,6 +14,7 @@ import json
 import re
 import shutil
 import sys
+import tempfile
 from html.parser import HTMLParser
 from pathlib import Path
 from string import Template
@@ -167,7 +168,7 @@ def check_page(path: Path, markup: str) -> PageChecker:
         checker.errors.append(f"unrendered placeholders: {leftovers}")
     if checker.errors:
         details = "\n  ".join(checker.errors)
-        raise BuildError(f"{path.relative_to(SITE)}:\n  {details}")
+        raise BuildError(f"{path}:\n  {details}")
     return checker
 
 
@@ -431,8 +432,8 @@ def copy_tree(source: Path, target: Path) -> None:
         shutil.copy2(path, destination)
 
 
-def check_links(pages: dict[Path, PageChecker], shared: dict) -> None:
-    """Every root-relative href/src must exist in dist; every #anchor in its page."""
+def check_links(pages: dict[Path, PageChecker], directory: Path) -> None:
+    """Every root-relative href/src must exist in the new site; every #anchor in its page."""
     problems = []
     for path, checker in pages.items():
         for ref in checker.refs:
@@ -440,20 +441,20 @@ def check_links(pages: dict[Path, PageChecker], shared: dict) -> None:
             target = target.split("?", 1)[0]
             if not target and anchor:
                 if anchor not in checker.ids:
-                    problems.append(f"{path.relative_to(DIST)}: missing anchor #{anchor}")
+                    problems.append(f"{path}: missing anchor #{anchor}")
                 continue
             if not target.startswith("/") or target.startswith("//"):
                 continue
-            candidate = DIST / target.lstrip("/")
+            candidate = directory / target.lstrip("/")
             if candidate.is_dir():
                 candidate = candidate / "index.html"
             if not candidate.is_file():
-                problems.append(f"{path.relative_to(DIST)}: broken link {ref}")
+                problems.append(f"{path}: broken link {ref}")
     if problems:
         raise BuildError("\n".join(problems))
 
 
-def build() -> None:
+def render_site(directory: Path) -> int:
     shared = load_json(CONTENT / "_shared.json")
     languages = shared["languages"]
     reference_file = languages[0]["file"]
@@ -462,16 +463,14 @@ def build() -> None:
         raise BuildError(f"missing icon source {ICON_SOURCE.relative_to(ROOT)}")
     og_copy = load_json(OG_COPY)
 
-    if DIST.exists():
-        shutil.rmtree(DIST)
-    DIST.mkdir()
-    copy_tree(STATIC, DIST)
-    copy_tree(MEDIA, DIST / "media")
-    shutil.copy2(ICON_SOURCE, DIST / "icon.svg")
+    directory.mkdir()
+    copy_tree(STATIC, directory)
+    copy_tree(MEDIA, directory / "media")
+    shutil.copy2(ICON_SOURCE, directory / "icon.svg")
     key = shared["site"]["indexNowKey"]
     if not re.fullmatch(r"[A-Za-z0-9-]{8,128}", key):
         raise BuildError("site.indexNowKey must be 8 to 128 letters, digits, or hyphens")
-    (DIST / f"{key}.txt").write_text(key, encoding="utf-8")
+    (directory / f"{key}.txt").write_text(key, encoding="utf-8")
     asset_urls = {key: f"/{name}?v={content_hash(STATIC / name)}" for key, name in HASHED_ASSETS.items()}
 
     pages: dict[Path, PageChecker] = {}
@@ -485,17 +484,38 @@ def build() -> None:
         unused = strings.unused()
         if unused:
             raise BuildError(f"{strings.name}: unused keys: {', '.join(unused)}")
-        output = DIST / language["path"].strip("/") / "index.html"
-        output.parent.mkdir(parents=True, exist_ok=True)
-        output.write_text(markup, encoding="utf-8")
-        pages[output] = check_page(output, markup)
+        path = Path(language["path"].strip("/")) / "index.html"
+        if ".." in path.parts or path in pages:
+            raise BuildError(f"{strings.name}: invalid or duplicate page path {language['path']}")
+        pages[path] = check_page(path, markup)
+        (directory / path).parent.mkdir(parents=True, exist_ok=True)
+        (directory / path).write_text(markup, encoding="utf-8")
 
-    (DIST / "sitemap.xml").write_text(sitemap(shared), encoding="utf-8")
-    not_found = DIST / "404.html"
-    if not_found.is_file():
-        pages[not_found] = check_page(not_found, not_found.read_text(encoding="utf-8"))
-    check_links(pages, shared)
-    print(f"built {len(languages)} pages into {DIST.relative_to(ROOT)}")
+    (directory / "sitemap.xml").write_text(sitemap(shared), encoding="utf-8")
+    not_found = Path("404.html")
+    if (directory / not_found).is_file():
+        pages[not_found] = check_page(not_found, (directory / not_found).read_text(encoding="utf-8"))
+    check_links(pages, directory)
+    return len(languages)
+
+
+def build() -> None:
+    if DIST.is_symlink() or (DIST.exists() and not DIST.is_dir()):
+        raise BuildError(f"{DIST.relative_to(ROOT)} must be a directory")
+    stage = Path(tempfile.mkdtemp(prefix=".dist-", dir=SITE))
+    output = stage / "output"
+    previous = stage / "previous"
+    try:
+        count = render_site(output)
+        if DIST.exists():
+            DIST.rename(previous)
+        output.rename(DIST)
+    finally:
+        # If restoration itself fails, keep the backup for manual recovery.
+        if previous.exists() and not DIST.exists():
+            previous.rename(DIST)
+        shutil.rmtree(stage)
+    print(f"built {count} pages into {DIST.relative_to(ROOT)}")
 
 
 def main() -> int:
